@@ -42,8 +42,9 @@ describe('geometry', () => {
       { x: 10, y: 10 },
     ]);
   });
+  // ~5× a long hand-drawn lasso (30 s at 120 Hz ≈ 3,600 points). 100k timed out on CI runners.
   it('simplify survives very long paths', () => {
-    const pts = Array.from({ length: 100_000 }, (_, i) => ({ x: i, y: Math.sin(i / 10) * 50 }));
+    const pts = Array.from({ length: 20_000 }, (_, i) => ({ x: i, y: Math.sin(i / 10) * 50 }));
     expect(simplify(pts, 2).length).toBeLessThan(pts.length);
   });
   it('centroid', () => {
