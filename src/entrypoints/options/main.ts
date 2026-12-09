@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import { FEATURES, isEnabled } from '@/features/registry';
 import { h } from '@/shared/dom';
+import { NEIGHBORHOOD_ORIGINS } from '@/features/neighborhood/access';
 import {
   clearCache,
   clearSavedPlaces,
@@ -39,6 +40,43 @@ async function render(): Promise<void> {
       ),
     );
   }
+
+  // Neighborhood Scorecard data access (optional host permissions)
+  const granted = await browser.permissions.contains({ origins: NEIGHBORHOOD_ORIGINS });
+  const allow = h(
+    'button',
+    { class: granted ? '' : 'primary', type: 'button' },
+    granted ? 'Remove access' : 'Allow OpenStreetMap and county map data',
+  );
+  allow.addEventListener('click', async () => {
+    if (granted) {
+      await browser.permissions.remove({ origins: NEIGHBORHOOD_ORIGINS });
+      flash('Access removed.');
+    } else {
+      // Must run straight from the click: Chrome only shows the prompt for a user gesture.
+      const ok = await browser.permissions.request({ origins: NEIGHBORHOOD_ORIGINS });
+      if (ok) {
+        const cur = await getSettings();
+        await setSettings({ features: { ...cur.features, neighborhood: true } });
+      }
+      flash(ok ? 'Allowed. Go back to Google Maps and open the Maps Plus box.' : 'Not allowed.');
+    }
+    void render().then(() => {
+      if (location.hash) document.querySelector(location.hash)?.scrollIntoView({ block: 'start' });
+    });
+  });
+  const nbhd = h(
+    'section',
+    { id: 'neighborhood' },
+    h('h2', {}, 'Neighborhood Scorecard data'),
+    h(
+      'p',
+      { class: 'note' },
+      'The Neighborhood Scorecard is the one feature that uses data from outside Google. Places, walkability and busy roads come from OpenStreetMap through its public Overpass servers (overpass-api.de, with overpass.private.coffee and overpass.kumi.systems as backups). Assigned schools come from county GIS servers (portlandmaps.com for Multnomah County, gis.clark.wa.gov for Clark County, WA). Those servers see the map area or address you look at, and nothing else: no account, no cookies. Nothing is contacted until you allow it here.',
+    ),
+    h('p', { class: 'note' }, granted ? 'Status: allowed.' : 'Status: not allowed yet.'),
+    h('div', { class: 'actions' }, allow),
+  );
 
   // Places API key
   const key = h('input', {
@@ -120,7 +158,9 @@ async function render(): Promise<void> {
       return;
     await clearSavedPlaces();
     flash('Saved places cleared.');
-    void render();
+    void render().then(() => {
+      if (location.hash) document.querySelector(location.hash)?.scrollIntoView({ block: 'start' });
+    });
   });
   const clearCacheBtn = h('button', { type: 'button' }, 'Clear lookup cache');
   clearCacheBtn.addEventListener('click', async () =>
@@ -164,6 +204,7 @@ async function render(): Promise<void> {
       `Version ${version} · Not affiliated with Google. Relies on undocumented Google Maps internals that may change.`,
     ),
     features,
+    nbhd,
     api,
     exports,
     data,
@@ -171,4 +212,6 @@ async function render(): Promise<void> {
   );
 }
 
-void render();
+void render().then(() => {
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView({ block: 'start' });
+});

@@ -13,6 +13,7 @@ import {
 } from '@/shared/maps-dom';
 import { GOOGLE_ROW_CAP, parseRow, summarize, type ListRow } from './rows';
 import { scanList, type ScanResult } from './scan';
+import { notifyUi } from '@/shared/ui-events';
 
 const PILL_ID = 'maps-plus-closed-pill';
 const PANEL_ID = 'maps-plus-closed-panel';
@@ -131,6 +132,7 @@ export async function runScan(): Promise<void> {
   abort = new AbortController();
   closePanel();
   syncPill();
+  notifyUi();
   let result: ScanResult;
   try {
     result = await scanList(
@@ -146,6 +148,7 @@ export async function runScan(): Promise<void> {
     scanning = false;
     abort = null;
     syncPill();
+    notifyUi();
   }
   scroller.scrollTop = 0;
   openPanel(result);

@@ -36,6 +36,25 @@ export const closedScanFeature: Feature = {
   description:
     'Adds “Find closed places” to any open saved list (including Starred). It scrolls the list, shows every permanently or temporarily closed place, and jumps to each one so you can remove it with Google’s own Delete button.',
   defaultEnabled: true,
+  status: () =>
+    isScanning()
+      ? 'Scanning the open list…'
+      : isClosedScanAvailable()
+        ? 'Saved list open: ready to scan'
+        : 'Open a saved list (e.g. Starred places) to scan it',
+  actions: [
+    {
+      id: 'scan',
+      label: () => 'Find closed places',
+      unavailable: () =>
+        !isClosedScanAvailable()
+          ? 'Open a saved list first'
+          : isScanning()
+            ? 'Already scanning'
+            : null,
+      run: () => void startClosedScan(),
+    },
+  ],
   mount() {
     if (cleanups.length) return;
     cleanups = [onUrlChange(sync), onDomChange(sync)];

@@ -86,3 +86,18 @@ export function zoomFromMeters(meters: number, lat: number, canvasHeightPx: numb
 export function metersPerPixel(lat: number, zoom: number): number {
   return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / worldSize(zoom);
 }
+
+/** Great-circle distance in metres. */
+export function haversine(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const R = 6371008.8;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}

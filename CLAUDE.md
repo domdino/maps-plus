@@ -10,7 +10,7 @@ Current features:
 
 ## Non-negotiable principles
 
-- **Privacy first.** No analytics, telemetry, crash reporting, or remote servers run by us. The extension only talks to Google domains the user is already using. User data stays in the browser (`chrome.storage.local`) unless the user explicitly exports it.
+- **Privacy first.** No analytics, telemetry, crash reporting, or remote servers run by us. The extension only talks to Google domains the user is already using. **The one exception is an opt-in feature (today: the Neighborhood Scorecard) that is off by default, uses `optional_host_permissions` granted from the options page, and is listed in the README permissions table and PRIVACY.md.** Never move those hosts into `host_permissions`. User data stays in the browser (`chrome.storage.local`) unless the user explicitly exports it.
 - **Minimal permissions.** Don't add new `permissions` or `host_permissions` to the manifest without explaining why in the PR or commit message (and in the README permissions table). Ask before adding `<all_urls>`, `tabs`, `cookies`, `webRequest`, `scripting`, or `downloads`. Avoid them if possible.
 - **No secrets in the repo.** Never hard-code API keys. If the user wants optional Google Places API features, they paste their own key into the options page. Store it in `chrome.storage.local` and never log it.
 - **Be polite to Google.** Only run network work when the user takes an action (no background crawling). Rate-limit requests (default max 4 at a time, at least 150 ms apart). Cache results. Back off when you get a 429 or 5xx response. Prefer reading data the page has already loaded over making new requests. Background requests use `credentials: 'omit'`.
@@ -36,10 +36,10 @@ npm run test         # vitest (unit; live tests are skipped unless LIVE=1)
 npm run lint
 npm run typecheck
 LIVE=1 npx vitest run tests/live   # resolver against Google's real RPC (~22 requests)
-npm run e2e          # Playwright smoke test on live Maps (build first; PW_CHROMIUM_PATH optional)
+npm run e2e          # builds .output-e2e (scorecard hosts pre-granted) + Playwright on live Maps; PW_CHROMIUM_PATH optional
 ```
 
-Run `npm run typecheck && npm run lint && npm run test` before saying a task is done. If you touched selectors or projection, also run `npm run build && npm run e2e`.
+Run `npm run typecheck && npm run lint && npm run test` before saying a task is done. If you touched selectors or projection, also run `npm run e2e`.
 
 ## Repo layout
 
@@ -47,11 +47,14 @@ Run `npm run typecheck && npm run lint && npm run test` before saying a task is 
 src/
   entrypoints/
     background.ts              # service worker: network requests, rate limiter, cache, message router
-    maps.content.ts            # content script (isolated world): mounts enabled features
+    maps.content.ts            # content script (isolated world): mounts enabled features + control box
     maps-main-world.content.ts # MAIN world: watches the page's own fetch/XHR responses + history hook
     options/                   # options page: feature toggles, optional API key, export defaults, data
+  control-box/
+    index.ts                   # the branded Maps Plus box: switches, status lines, actions per feature
+    layout.ts                  # pure placement maths (above Google's control column, pegman-sized)
   features/
-    registry.ts                # Feature interface + list of features
+    registry.ts                # Feature interface (+ actions/status for the box) + list of features
     pano-date/
       resolver.ts              # binary-search date resolver (no DOM; unit-tested)
       protobuf.ts              # hand-built request arrays for the SingleImageSearch RPC (verified)
@@ -62,16 +65,28 @@ src/
       data-source.ts           # parses intercepted list data + Takeout imports
       projection.ts            # Web Mercator lat/lng <-> screen pixel
       geometry.ts              # point-in-circle, point-in-polygon, RDP simplify, haversine
-      overlay.ts               # map control button + drawing canvas + highlight rings
+      overlay.ts               # drawing canvas + highlight rings (started from the control box)
       enrich.ts                # details lookup via background (Places API if user key)
       panel.ts                 # results list UI + export actions
       index.ts                 # Feature wiring
       export/                  # common.ts, csv.ts, geojson.ts, kml.ts, html-report.ts
+    neighborhood/              # Neighborhood Scorecard (opt-in, OSM + county GIS; ported from PNW Scout)
+      osm.ts                   # Overpass queries (built from numbers), parsing, chain/strip-mall filters
+      walk.ts                  # walk-score model + colours
+      roads.ts                 # busy-road / rail distance check
+      schools.ts               # level labels + look-up links
+      catchment.ts             # county attendance-area sources + parsers
+      access.ts                # optional host list (keep in sync with wxt.config.ts)
+      layers-ui.ts             # heatmap + markers + popups over the map
+      card.ts                  # "Score this address" card
+      index.ts                 # Feature wiring
     closed-scan/
       rows.ts                  # parse a list row's visible text lines; summarize; saved-list URL test
       scan.ts                  # scroll-and-read loop (DOM injected, unit-tested)
       ui.ts                    # pill, results panel, Show + highlight, CSV export
       index.ts                 # Feature wiring
+  background/
+    neighborhood.ts            # background-only fetching for the scorecard (Overpass failover, county GIS)
   shared/
     maps-dom.ts                # ALL Google Maps DOM selectors/text matchers live here, nowhere else
     maps-url.ts                # parse @lat,lng,zoom / 3a Street View URLs, place URLs, CIDs
@@ -82,8 +97,13 @@ src/
     storage.ts                 # typed wrapper around chrome.storage.local (settings, places, cache)
     spa-watch.ts               # one throttled MutationObserver + URL-change hook
     dom.ts                     # h() element builder, shadow host helper, blob download, base CSS
+    brand.ts                   # the Maps Plus mark as SVG (createElementNS, no markup strings)
+    toast.ts                   # one shared toast, shown beside the control box
+    ui-events.ts               # notifyUi()/onUiChange(): features tell the box to refresh
     i18n.ts                    # localised text matchers (incl. closed-status labels)
     csv.ts                     # formula-safe CSV cells + BOM/CRLF writer (shared by exports)
+    projection.ts              # Web Mercator lat/lng <-> screen pixel, haversine (shared by lasso + scorecard)
+    units.ts                   # ft/mi in the US, m/km elsewhere
     log.ts                     # [maps-plus:<feature>] debug logging, off by default
 tests/
   fixtures/                    # captured RPC responses, synthetic list payloads
@@ -100,11 +120,13 @@ tests/
     name: string;
     description: string;
     defaultEnabled: boolean;
+    actions?: FeatureAction[]; // { id, label(), unavailable(): string | null, run() }
+    status?(): string | null; // one line for the control box
     mount(ctx: FeatureContext): void | Promise<void>;
     unmount(): void;
   }
   ```
-  `maps.content.ts` mounts the enabled features and remounts them when settings change. Features must not import from each other. Shared code goes in `src/shared`. (The background worker may import a feature's pure, DOM-free modules, e.g. `pano-date/protobuf.ts`, and so may the MAIN-world script for `saved-lasso/data-source.ts`.)
+  `maps.content.ts` mounts the enabled features and remounts them when settings change, then mounts the **control box** (`src/control-box`), which builds itself from `FEATURES`: a switch, a status line and the actions for each one. **Features never add their own map-control buttons**; anything a user starts goes in `actions`. Context buttons attached to Google UI (the pano pill by "Image capture", the closed-places pill by a list) are fine. Features call `notifyUi()` when their state changes so the box refreshes at once. Features must not import from each other. Shared code goes in `src/shared`. (The background worker may import a feature's pure, DOM-free modules, e.g. `pano-date/protobuf.ts`, and so may the MAIN-world script for `saved-lasso/data-source.ts`.)
 - **Google Maps is a single-page app.** The URL changes without the page reloading, and the DOM gets re-rendered all the time. `shared/spa-watch.ts` provides one shared, throttled `MutationObserver` (one run per 400 ms at most) and a URL-change hook. The isolated world can't see the page's own `history.pushState` calls, so the MAIN-world script patches `pushState`/`replaceState` and fires a `maps-plus:locationchange` event on `window`. `popstate` and a 1 s poll act as fallbacks. Every UI injection must be safe to run repeatedly, without duplicating elements or causing mutation loops (mutations inside `[data-maps-plus]` hosts are ignored).
 - **Selectors:** Google's class names are scrambled and change often. Find elements by stable signals first: `aria-label`, `role`, `jsaction`, `data-*` attributes, then visible text. Keep every selector in `shared/maps-dom.ts` with a comment saying when it was last checked. When a selector fails, fall back gracefully (for example, a floating button) instead of breaking.
 - **Network:** content scripts send typed messages to the background worker, which makes the request. That avoids CORS problems and keeps rate limiting in one place. The router rejects messages from other extensions and malformed requests.
@@ -117,7 +139,8 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 
 - **Map container:** there is no `#scene`. The vector map is an _oversized_ `<canvas>` (a pan buffer, e.g. 1792×1280 at −246,−255) inside a zero-size wrapper inside a full-window container. The URL `@lat,lng` is the centre of that **full-window container**, not of the area to the right of the nav rail or side panel. With the Eiffel Tower at the URL centre, it rendered at window centre. `findMapCanvas()` walks up from the largest canvas to the first on-screen ancestor at least 200 px in size.
 - **Projection:** verified at zoom 16. Selection rings land on the Eiffel Tower and the Trocadéro. Zooms 3, 10, and 18 still need the manual check from the checklist.
-- **Map controls:** zoom buttons have `aria-label="Zoom in"/"Zoom out"` and `jsaction` containing `zoom.onZoomInClick` (hidden minimap duplicates also exist). "Show Your Location" sits directly above them. Our control stacks above that column.
+- **Map controls:** zoom buttons have `aria-label="Zoom in"/"Zoom out"` and `jsaction` containing `zoom.onZoomInClick` (hidden minimap duplicates also exist). "Show Your Location" sits directly above them. The control box stacks 8 px above that column. Rechecked 2026-12-09 at 1920×1080: the column is 29 px wide at x 1871 (my-location y 938, zoom-in 970, zoom-out 998), white, 8 px radius, shadow `0 1px 2px rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15)`.
+- **Street View pegman:** `button[aria-label="Browse Street View images"]`, `jsaction` contains `runway.pegman`, 30×30 at the left of a white 8 px-radius "Show imagery" strip along the bottom-right. The collapsed control box copies its size.
 - **Nav rail "Saved":** visible text "Saved", no `aria-label` (2026-12-09 in Chrome it exposes the accessible name "Saved"; the text matcher covers both).
 - **Globe view:** zoomed-out list views (e.g. opening Favorites at `3z`/`4z`) render as a 3D globe with no tilt in the URL, so flat Mercator maths is wrong there. The lasso only refuses zoom < 2 today. **Open item:** detect Globe and refuse it.
 - **`role="main"`:** absent on a bare map view. It only appears when a side panel is open.
@@ -158,8 +181,8 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 
 **User flow:**
 
-1. A map control button ("Select saved places") appears above Google's my-location and zoom column. It's hidden in Street View.
-2. Clicking it turns on selection mode: a transparent canvas covers the map area, minus the side panel when one is open. Dragging draws a **circle** (center + radius) by default. Holding Shift, or choosing the mode toggle, switches to a **freehand lasso**. Esc cancels.
+1. In the Maps Plus control box, **Select an area** (greyed out in Street View).
+2. That collapses the box and turns on selection mode: a transparent canvas covers the map area, minus the side panel when one is open. Dragging draws a **circle** (center + radius) by default. Holding Shift, or choosing the mode toggle, switches to a **freehand lasso**. Esc cancels.
 3. The selected saved places get highlight rings. A side panel lists each place with a thumbnail, name, category/type, address, which saved list(s) it's in, the distance from the circle's centre, and the user's note if there is one. Users can remove individual rows, sort by distance/name/list, and filter by list.
 4. Export buttons: **CSV**, **GeoJSON**, **KML**, **HTML report** (self-contained, CSP `default-src 'none'`, images embedded as data URLs, print-friendly). DOCX is not built.
 
@@ -210,6 +233,22 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - **No automated deletion, ever.** The user removes each place with Google's own Delete (hover the row, click the × at its top-left). Bulk delete would be an unconfirmed signed-in write, which the principles above rule out.
 - **Verified 2026-12-09** in a signed-in Chrome, by injecting the built feature into the Starred list: 200 rows checked, 6 permanently closed, 10 temporarily closed, matching a manual dry run. Show scrolled to and framed the right row.
 
+## Feature 4 — Neighborhood Scorecard (opt-in)
+
+**Goal:** fold Dom's PNW Scout extension into Maps Plus, plus a per-address card. Off by default.
+
+- **Data:** OpenStreetMap through the public Overpass servers, failing over overpass-api.de → overpass.private.coffee → overpass.kumi.systems (PNW Scout's maps.mail.ru mirror is left out on purpose), plus county GIS for catchments. All of them are `optional_host_permissions`, requested from the options page (`#neighborhood`) because Chrome only shows the prompt for a click in an extension page. The control box shows **Allow map data…** until it's granted, and re-checks when the tab regains focus. E2E builds (`MP_E2E=1`) grant the hosts up front because Playwright can't click the prompt.
+- **Politeness:** Overpass gets 1 request at a time, at least 1 s apart, with one backoff retry, a 30 s timeout and a 1 h in-memory cache. County GIS gets 2 at a time and results are cached 7 days. Area queries are capped at about 30 × 30 km (`validBbox`), and the layers only load at zoom ≥ 13. Queries are built in the background from numbers; content scripts never send query text.
+- **Map layers:** a walk-score heatmap (28 px cells, `walk.ts`), plus clustered markers for coffee, breweries, schools, playgrounds and Trader Joe's in our own shadow host. Markers take clicks and the rest passes through. The overlay hides on pointer-down over the map and redraws once the URL is stable. A view key avoids redrawing on unrelated DOM churn. Layer on/off is in `UiState.nbhdLayers`, not Settings, so toggling doesn't remount every feature.
+- **Score this address:** the pin from the URL (`!3d…!4d…`), else the map centre. One request each for places (2.2 km), walk items, roads (400 m, with geometry) and Trader Joe's (40 km when none is near), plus the county catchment. Parts that fail are listed and the rest still shows. Attribution "© OpenStreetMap contributors" is in the footer (ODbL requires it).
+- **Catchments (checked 2026-12-09, point queries, no key):**
+  - **Multnomah** (portlandmaps.com `COP_OpenData_Boundary/MapServer/12`): `ELEM_SCH/MIDDLE_SCH/HIGH_SCH`. Metadata is dated 2021-03-03 and still lists "WILSON HS" (now Ida B. Wells), so the card marks it as possibly out of date and links PPS's School Finder. Sellwood returns Llewellyn / Sellwood Middle / Cleveland HS.
+  - **Clark County, WA** (`gis.clark.wa.gov/arcgisfed2/rest/services/MapCatalog/Boundaries/MapServer` 43 elementary / 42 junior high / 41 senior high, `desc_` + `PublishDt`): current, published Oct 2026. Downtown Vancouver returns Hough / Discovery / Hudsons Bay.
+  - **Not covered:** Clackamas (shapefile downloads only, under a licence agreement; not reviewed), and Washington County / Beaverton (the statewide Oregon layer is 2015, too old).
+- **Busy roads:** distance to the nearest segment of motorway/trunk/primary/secondary/rail ways. A high-concern band (150/100/50/30/100 m) and a listing band (400/300/150/80/300 m) are rules of thumb, not a standard.
+- **Not ported from PNW Scout (yet):** "hide this spot", "show faded", the alignment nudger, the off-screen Trader Joe's arrow, and satellite-view support.
+- **2026-12-09 status:** unit tests pass on real county responses. The live e2e (`neighborhood scorecard…`) couldn't complete because all three Overpass servers were failing at the time (overpass-api.de "at capacity", both mirrors returning `runtime error: open64 … osm3s_osm_base`).
+
 ## Testing checklist (manual, before each release)
 
 - [ ] Street View via search, via pegman drag, via shared link. The button appears once, inline next to "Image capture" in real Chrome, resolves, and resets when moving to a new pano.
@@ -220,7 +259,9 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - [ ] Closed Places Finder on a short list (< 200), on Starred (200 cap note shown), with Cancel mid-scan, and after deleting a place (Show reports it's gone). Loaded as the real extension, not injected.
 - [ ] 0, 1, and 300+ selected places. The panel stays responsive. The request queue respects rate limits.
 - [ ] All export formats open correctly (Excel/Numbers, geojson.io, Google Earth/My Maps, browser print to PDF).
-- [ ] Turning each feature off in the options page fully removes its UI without a reload.
+- [ ] Turning each feature off in the options page **or the control box** fully removes its UI without a reload.
+- [ ] Control box: pegman-sized and aligned above the zoom column (e2e checks 1920×1080), in Street View (falls back to bottom-right), with the side panel open, in dark mode, and after a window resize.
+- [ ] Neighborhood Scorecard: the allow flow from a fresh install (box → Allow map data… → options → Chrome prompt → back to Maps). Layers at z13–17 in Sellwood, with the side panel open and closed. Score a pinned address in Portland, Vancouver WA and Beaverton (shows "no attendance-area data"). Overpass down shows the overloaded message. Removing access from options hides the layers.
 - [ ] Dark mode and non-English Maps UI don't break anything (fallbacks are shown).
 
 ## Code conventions
@@ -232,7 +273,7 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 
 ## Publishing notes
 
-- The extension name must not suggest it's made by Google: "Maps Plus — for Google Maps", with our own icon (`docs/icon.svg`: a dashed lasso, a pin, and a plus, on green; no Google iconography).
+- The extension name must not suggest it's made by Google: "Maps Plus — for Google Maps", with our own icon (`docs/icon.svg`: a green map pin with a white plus; no Google iconography).
 - README must include: the feature list, the privacy statement (no data collection), the fact that it relies on undocumented Google endpoints that may break, credit to itisem/emily for the date-resolving technique, and a note that use is subject to Google's Terms of Service.
 - Chrome Web Store privacy questionnaire: "does not collect or transmit user data." The policy text is in `PRIVACY.md`.
 

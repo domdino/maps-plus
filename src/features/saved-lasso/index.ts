@@ -11,16 +11,21 @@ import { centroid, pointInCircle, pointInPolygon } from './geometry';
 import {
   clearHighlights,
   isSelecting,
-  removeControl,
   showHighlights,
   startSelection,
   stopSelection,
-  syncControl,
-  toast,
   type Shape,
 } from './overlay';
-import { closePanel, isPanelOpen, openEmptyState, openResults } from './panel';
-import { fromScreen, metersPerPixel, toScreen, zoomFromMeters, type Viewport } from './projection';
+import { toast } from '@/shared/toast';
+import { notifyUi } from '@/shared/ui-events';
+import { closePanel, openEmptyState, openResults } from './panel';
+import {
+  fromScreen,
+  metersPerPixel,
+  toScreen,
+  zoomFromMeters,
+  type Viewport,
+} from '@/shared/projection';
 import type { SelectionSummary } from './export/common';
 
 const log = logger('saved-lasso');
@@ -175,27 +180,37 @@ function sync(): void {
     highlightUrl = '';
   }
   // No lasso in Street View: the flat-map maths doesn't apply there.
-  if (parseStreetView(location.href)) {
-    if (isSelecting()) stopSelection();
-    removeControl();
-    return;
-  }
-  const n = count();
-  syncControl({
-    active: isSelecting() || isPanelOpen(),
-    title: isSelecting()
-      ? 'Cancel selection (Esc)'
-      : `Select saved places (${n} known). Drag a circle; hold Shift for freehand.`,
-    onClick: () => void begin(),
-  });
+  if (parseStreetView(location.href) && isSelecting()) stopSelection();
+  notifyUi();
 }
 
 export const savedLassoFeature: Feature = {
   id: 'saved-lasso',
   name: 'Saved Places Lasso',
   description:
-    'Adds a map control to circle or lasso an area and list every saved place inside it, with export to CSV, GeoJSON, KML and a printable HTML report.',
+    'Circle or lasso an area of the map and list every saved place inside it, with export to CSV, GeoJSON, KML and a printable HTML report.',
   defaultEnabled: true,
+  status() {
+    const n = count();
+    if (isSelecting()) return 'Drag on the map · Shift = freehand · Esc cancels';
+    return n
+      ? `${n.toLocaleString()} saved place${n === 1 ? '' : 's'} known`
+      : 'No saved places yet: open a saved list once so Maps Plus can see it';
+  },
+  actions: [
+    {
+      id: 'select',
+      label: () => (isSelecting() ? 'Cancel selection' : 'Select an area'),
+      unavailable: () => (parseStreetView(location.href) ? 'Leave Street View to select' : null),
+      run: () => void begin(),
+    },
+    {
+      id: 'open-saved',
+      label: () => 'Open my saved lists',
+      unavailable: () => null,
+      run: openSaved,
+    },
+  ],
   async mount(c) {
     ctx = c;
     if (cleanups.length) return;
@@ -221,7 +236,7 @@ export const savedLassoFeature: Feature = {
     stopSelection();
     closePanel();
     clearHighlights();
-    removeControl();
     ctx = null;
+    notifyUi();
   },
 };

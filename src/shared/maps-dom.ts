@@ -98,6 +98,22 @@ export function mapControlsRect(): Rect | null {
 }
 
 /**
+ * Google's Street View pegman button, bottom-right. We size our collapsed control to match it.
+ * Last checked: 2026-12-09 (en-US, 1920×1080) — a 30×30 <button> with aria-label "Browse Street
+ * View images" and `jsaction` containing "runway.pegman", at the left end of a white 8px-radius
+ * strip next to "Show imagery". The my-location / zoom column above it is 29px wide.
+ */
+export function findStreetViewPegman(): HTMLElement | null {
+  return (
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        'button[jsaction*="runway.pegman"], button[aria-label="Browse Street View images"]',
+      ),
+    ].find(isVisible) ?? null
+  );
+}
+
+/**
  * The Street View "Image capture: Jun 2023" label.
  * Last checked: 2026-11 — no stable attributes; matched by visible text via i18n table.
  * Returns the smallest element whose own text matches, so we can insert right after it.

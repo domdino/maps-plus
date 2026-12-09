@@ -48,6 +48,38 @@ export function onSettingsChanged(cb: (s: Settings) => void): () => void {
   return () => browser.storage.onChanged.removeListener(listener);
 }
 
+/** Small UI preferences (not settings): e.g. whether the control box is expanded. */
+export type NbhdLayer = 'walk' | 'coffee' | 'brewery' | 'school' | 'playground' | 'tj';
+
+export interface UiState {
+  controlBoxOpen: boolean;
+  /** Neighborhood Scorecard map layers. Kept here, not in Settings, so toggling one doesn't remount every feature. */
+  nbhdLayers: Record<NbhdLayer, boolean>;
+}
+
+export const DEFAULT_NBHD_LAYERS: Record<NbhdLayer, boolean> = {
+  walk: true,
+  coffee: true,
+  brewery: true,
+  school: true,
+  playground: false,
+  tj: true,
+};
+const UI_KEY = 'ui';
+
+export async function getUiState(): Promise<UiState> {
+  const got = await browser.storage.local.get(UI_KEY);
+  const s = (got[UI_KEY] ?? {}) as Partial<UiState>;
+  return {
+    controlBoxOpen: s.controlBoxOpen ?? false,
+    nbhdLayers: { ...DEFAULT_NBHD_LAYERS, ...(s.nbhdLayers ?? {}) },
+  };
+}
+
+export async function setUiState(patch: Partial<UiState>): Promise<void> {
+  await browser.storage.local.set({ [UI_KEY]: { ...(await getUiState()), ...patch } });
+}
+
 /** Saved places captured from the page or imported from Takeout, keyed by SavedPlace.key. */
 export async function getSavedPlaces(): Promise<Record<string, SavedPlace>> {
   const got = await browser.storage.local.get(PLACES_KEY);

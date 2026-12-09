@@ -3,6 +3,7 @@
  * them when settings change, without a page reload.
  */
 import { defineContentScript } from 'wxt/utils/define-content-script';
+import { mountControlBox, unmountControlBox } from '@/control-box';
 import { FEATURES, isEnabled } from '@/features/registry';
 import { getSettings, onSettingsChanged, type Settings } from '@/shared/storage';
 import { logger, setDebug } from '@/shared/log';
@@ -28,6 +29,11 @@ async function apply(settings: Settings): Promise<void> {
       log.warn(`feature ${f.id} failed`, e);
     }
   }
+  try {
+    await mountControlBox(settings);
+  } catch (e) {
+    log.warn('control box failed', e);
+  }
 }
 
 export default defineContentScript({
@@ -38,6 +44,7 @@ export default defineContentScript({
     const off = onSettingsChanged((s) => void apply(s));
     ctx.onInvalidated(() => {
       off();
+      unmountControlBox();
       for (const f of FEATURES) if (mounted.has(f.id)) f.unmount();
       mounted.clear();
     });

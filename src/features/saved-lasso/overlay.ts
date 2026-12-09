@@ -1,37 +1,17 @@
 /**
- * Map control button + the transparent selection canvas. Draws a circle (default) or a freehand
+ * The transparent selection canvas (the control box starts it). Draws a circle (default) or a freehand
  * lasso (hold Shift, or use the mode toggle). Esc cancels.
  */
 import { BASE_CSS, h, removeHost, shadowHost } from '@/shared/dom';
-import { mapControlsRect, type Rect } from '@/shared/maps-dom';
+import type { Rect } from '@/shared/maps-dom';
 import { simplify } from './geometry';
-import type { Point } from './projection';
+import type { Point } from '@/shared/projection';
 
 export type Shape =
   { kind: 'circle'; center: Point; radius: number } | { kind: 'lasso'; points: Point[] };
 
-const CONTROL_ID = 'maps-plus-lasso-control';
 const OVERLAY_ID = 'maps-plus-lasso-overlay';
 const HIGHLIGHT_ID = 'maps-plus-lasso-highlight';
-
-const CONTROL_CSS =
-  BASE_CSS +
-  `
-:host { position: fixed; z-index: 2147482000; }
-.ctl { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.btn {
-  width: 40px; height: 40px; border-radius: 8px; border: none; display: grid; place-items: center;
-  background: var(--mp-bg); color: var(--mp-fg); box-shadow: 0 1px 4px rgba(0,0,0,.3);
-}
-.btn:hover { background: var(--mp-hover); }
-.btn[aria-pressed="true"] { background: var(--mp-accent); color: var(--mp-accent-fg); }
-.toast {
-  max-width: 280px; padding: 8px 12px; border-radius: 8px; background: var(--mp-fg); color: var(--mp-bg);
-  box-shadow: 0 2px 8px rgba(0,0,0,.3); font-size: 12px;
-}
-.toast[hidden] { display: none; }
-svg { width: 22px; height: 22px; }
-`;
 
 const OVERLAY_CSS =
   BASE_CSS +
@@ -47,92 +27,6 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crossh
 .bar button[aria-pressed="true"] { background: var(--mp-accent); color: var(--mp-accent-fg); }
 .bar button:hover:not([aria-pressed="true"]) { background: var(--mp-hover); }
 `;
-
-function svgIcon(): SVGSVGElement {
-  // Dashed lasso loop with a pin: drawn here (no Google iconography).
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const ring = document.createElementNS(ns, 'ellipse');
-  for (const [k, v] of Object.entries({
-    cx: '12',
-    cy: '11',
-    rx: '9',
-    ry: '7',
-    fill: 'none',
-    stroke: 'currentColor',
-    'stroke-width': '2',
-    'stroke-dasharray': '3 2.5',
-  }))
-    ring.setAttribute(k, v);
-  const pin = document.createElementNS(ns, 'path');
-  pin.setAttribute(
-    'd',
-    'M12 7.5a2.6 2.6 0 0 0-2.6 2.6c0 2 2.6 4.4 2.6 4.4s2.6-2.4 2.6-4.4A2.6 2.6 0 0 0 12 7.5Z',
-  );
-  pin.setAttribute('fill', 'currentColor');
-  const tail = document.createElementNS(ns, 'path');
-  tail.setAttribute('d', 'M6 16.5 4 21');
-  tail.setAttribute('stroke', 'currentColor');
-  tail.setAttribute('stroke-width', '2');
-  tail.setAttribute('stroke-linecap', 'round');
-  svg.append(ring, pin, tail);
-  return svg;
-}
-
-// ── Control button ──────────────────────────────────────────────────────────────────────────
-
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
-export function syncControl(opts: { active: boolean; title: string; onClick: () => void }): void {
-  const root = shadowHost(CONTROL_ID, CONTROL_CSS);
-  const host = root.host as HTMLElement;
-  if (!root.querySelector('.ctl')) {
-    const btn = h('button', { class: 'btn', type: 'button' });
-    btn.append(svgIcon());
-    root.append(
-      h(
-        'div',
-        { class: 'mp ctl' },
-        h('div', { class: 'toast', role: 'status', hidden: true }),
-        btn,
-      ),
-    );
-  }
-  const btn = root.querySelector<HTMLButtonElement>('.btn')!;
-  btn.title = opts.title;
-  btn.setAttribute('aria-label', opts.title);
-  btn.setAttribute('aria-pressed', String(opts.active));
-  // Replace the click handler each sync so it always closes over current state.
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    opts.onClick();
-  };
-
-  // Stack on top of Google's control column (my-location + zoom); fall back to bottom-right.
-  const col = mapControlsRect();
-  const size = col ? Math.max(29, Math.min(40, col.width)) : 40;
-  btn.style.width = btn.style.height = `${size}px`;
-  const right = col ? Math.max(8, window.innerWidth - (col.left + col.width)) : 24;
-  const bottom = col ? Math.max(8, window.innerHeight - col.top + 8) : 120;
-  host.style.right = `${Math.round(right)}px`;
-  host.style.bottom = `${Math.round(bottom)}px`;
-}
-
-export function toast(message: string, ms = 4000): void {
-  const el = document.getElementById(CONTROL_ID)?.shadowRoot?.querySelector<HTMLElement>('.toast');
-  if (!el) return;
-  el.textContent = message;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), ms);
-}
-
-export function removeControl(): void {
-  clearTimeout(toastTimer);
-  removeHost(CONTROL_ID);
-}
 
 // ── Selection overlay ───────────────────────────────────────────────────────────────────────
 

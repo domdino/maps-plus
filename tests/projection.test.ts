@@ -7,7 +7,7 @@ import {
   unproject,
   zoomFromMeters,
   type Viewport,
-} from '@/features/saved-lasso/projection';
+} from '@/shared/projection';
 
 describe('project', () => {
   it('matches known Web Mercator world pixels', () => {

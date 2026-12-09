@@ -2,7 +2,9 @@
  * Service worker: the ONLY place Maps Plus makes network requests.
  * - One shared RateLimiter (max 4 in flight, ≥150 ms apart, backoff on 429/5xx).
  * - Results cached in chrome.storage.local.
- * - Only talks to Google hosts listed in the manifest, and only in response to a user action.
+ * - Talks to the Google hosts listed in the manifest, and only in response to a user action.
+ * - The Neighborhood Scorecard (off by default) also talks to OpenStreetMap's Overpass servers and
+ *   two county GIS servers, only after the user grants those optional host permissions.
  */
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser, type Browser } from 'wxt/browser';
@@ -25,6 +27,7 @@ import type {
 import { isRetryableStatus, RateLimiter, RetryableError } from '@/shared/rate-limit';
 import { cacheGet, cacheSet, DAY_MS, getSettings } from '@/shared/storage';
 import { logger, setDebug } from '@/shared/log';
+import { hasAccess, loadArea, loadSpot } from '@/background/neighborhood';
 
 const limiter = new RateLimiter({ concurrency: 4, minSpacingMs: 150 });
 const log = logger('background');
@@ -217,6 +220,21 @@ function isRequest(m: unknown): m is Request {
       return (
         typeof r.url === 'string' && typeof r.maxWidth === 'number' && typeof r.quality === 'number'
       );
+    case 'options/open':
+      return r.section === undefined || /^[a-z-]{1,32}$/.test(String(r.section));
+    case 'nbhd/access':
+      return true;
+    case 'nbhd/area': {
+      const b = r.bbox as Partial<Record<'s' | 'w' | 'n' | 'e', unknown>> | undefined;
+      return !!b && [b.s, b.w, b.n, b.e].every(Number.isFinite) && typeof r.walk === 'boolean';
+    }
+    case 'nbhd/spot':
+      return (
+        Number.isFinite(r.lat) &&
+        Number.isFinite(r.lng) &&
+        Math.abs(r.lat) <= 90 &&
+        Math.abs(r.lng) <= 180
+      );
     default:
       return false;
   }
@@ -230,6 +248,17 @@ async function handle(req: Request, sender: Browser.runtime.MessageSender): Prom
       return placeDetails(req);
     case 'image/data-url':
       return imageDataUrl(req);
+    case 'options/open':
+      if (req.section)
+        await browser.tabs.create({ url: browser.runtime.getURL(`/options.html#${req.section}`) });
+      else await browser.runtime.openOptionsPage();
+      return true;
+    case 'nbhd/access':
+      return hasAccess();
+    case 'nbhd/area':
+      return loadArea(req.bbox, req.walk);
+    case 'nbhd/spot':
+      return loadSpot({ lat: req.lat, lng: req.lng });
   }
 }
 

@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import { notifyUi } from '@/shared/ui-events';
 import { BASE_CSS, h, removeHost, shadowHost } from '@/shared/dom';
 import { findImageCaptureLabel } from '@/shared/maps-dom';
 import { send, type PanoDateResult, type PanoProgressMessage } from '@/shared/messaging';
@@ -84,6 +85,7 @@ function label(): { text: string; title: string } {
 }
 
 function render(): void {
+  notifyUi();
   const root = document.getElementById(HOST_ID)?.shadowRoot;
   const btn = root?.querySelector<HTMLButtonElement>('button.pill');
   if (!btn) return;
@@ -206,6 +208,34 @@ export function sync(): void {
     );
   }
   render();
+}
+
+/** Control-box entry point: same as clicking the pill (resolve, or copy once resolved). */
+export function resolveFromControlBox(): void {
+  void onClick();
+}
+
+/** Short state for the control box, or null outside Street View. */
+export function panoStatus(): string | null {
+  if (!current) return null;
+  switch (state.kind) {
+    case 'running':
+      return state.total ? `Resolving… step ${state.step} of ${state.total}` : 'Resolving…';
+    case 'done':
+      return `Captured ${formatLocal(state.result.timestamp)}`;
+    case 'error':
+      return state.message;
+    default:
+      return 'Street View open: ready to resolve';
+  }
+}
+
+export function panoResolveLabel(): string {
+  return state.kind === 'done' ? 'Copy capture date' : 'Resolve capture date';
+}
+
+export function isResolving(): boolean {
+  return state.kind === 'running';
 }
 
 export function startProgressListener(): () => void {

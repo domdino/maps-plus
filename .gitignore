@@ -7,3 +7,4 @@ coverage/
 stats.html
 test-results/
 playwright-report/
+.output-e2e

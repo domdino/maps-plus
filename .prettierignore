@@ -3,3 +3,4 @@
 node_modules/
 package-lock.json
 tests/fixtures/getlist.real.json
+.output-e2e
