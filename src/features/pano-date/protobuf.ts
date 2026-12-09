@@ -65,6 +65,9 @@ export function buildSingleImageSearchRequest(p: SearchParams): Json[] {
   const queryOptions: Json[] = [];
   if (p.photoAge) {
     // 3.1: filterOptions (PhotoFilterOptions) → 11: photoAge (TimestampRange: 1=start, 2=end)
+    //   Plain Unix seconds (milliseconds are rejected with a "seconds=…" error). Verified
+    //   2026-12-09: it only matches the newest (live) imagery at a spot, and it is IGNORED when
+    //   an imageKey (5) is also set, so date-filtered searches must be by location only.
     at(queryOptions, 0, at([], 10, [p.photoAge.startSeconds, p.photoAge.endSeconds]));
   }
   // 3.9: rankingOptions (RankingOptions) → 1: rankingStrategy = CLOSEST
@@ -91,6 +94,11 @@ export interface SingleImageSearchResult {
   month?: number;
   lat?: number;
   lng?: number;
+  /**
+   * Capture months of the *other* imagery at this spot (Street View's "time machine"), as
+   * listed alongside this pano. The pano's own month is not in the list. Verified 2026-12-09.
+   */
+  otherDates?: Array<{ year: number; month: number }>;
 }
 
 function get(v: unknown, ...path: number[]): unknown {
@@ -126,5 +134,17 @@ export function parseSingleImageSearchResponse(res: unknown): SingleImageSearchR
   //      → 1: location (LatLng: 3=lat, 4=lng)
   out.lat = num(get(metadata, 5, 0, 1, 0, 2));
   out.lng = num(get(metadata, 5, 0, 1, 0, 3));
+  // 2.6[0].9: repeated time (ImageTime-ish) → each [linkedPanoIndex, [year, month], …].
+  //   Verified 2026-12-09: lists the other captures at this spot, not the pano's own month.
+  const times = get(metadata, 5, 0, 8);
+  if (Array.isArray(times)) {
+    const dates: Array<{ year: number; month: number }> = [];
+    for (const t of times) {
+      const year = num(get(t, 1, 0));
+      const month = num(get(t, 1, 1));
+      if (year !== undefined && month !== undefined) dates.push({ year, month });
+    }
+    out.otherDates = dates;
+  }
   return out;
 }

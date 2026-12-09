@@ -17,7 +17,7 @@ Street View only tells you the month a photo was taken. Maps Plus adds a **Resol
 - Shows the time in your time zone. The tooltip shows UTC, the ±2 s accuracy, and the local time where the photo was taken (looked up offline; no time-zone API is called).
 - Click the result to copy it.
 - Takes about 22 quick requests, rate-limited and cached.
-- Works best on the most recent imagery at a location. User-uploaded photospheres aren't supported.
+- Only works on the most recent imagery at a location: older captures there (Street View's time machine) get a clear "older imagery" error, because Google's date filter only matches the newest capture. User-uploaded photospheres aren't supported.
 
 Technique by **emily ([itisem](https://github.com/itisem))**: see [pano-date.emily.bz](https://pano-date.emily.bz) and [itisem/pano-date-resolver](https://github.com/itisem/pano-date-resolver). That repository has no license, so Maps Plus reimplements the idea from scratch rather than copying its code. All credit for the idea is theirs.
 
@@ -73,7 +73,7 @@ Open any saved list, Starred included, and click **Find closed places** next to 
 
 ## Status and known limits
 
-- **Verified on live Maps (2026-11-13, en-US):** the date resolver end to end (a Times Square pano resolved to 2024-08-22 15:26:13 UTC in 22 requests); the lasso projection at zoom 16 (selection rings land on the right landmarks); control placement; exports.
+- **Verified on live Maps (2026-11-13, en-US; date resolver re-verified 2026-12-09):** the date resolver end to end (the newest Times Square pano resolved to 2026-04-06 18:47:38 UTC in 23 requests; older imagery at a spot now gets a clear "older imagery" error instead of a wrong time); the lasso projection at zoom 16 (selection rings land on the right landmarks); control placement; exports.
 - **Verified (2026-12-09, signed-in session):** the saved-list response layout (`/maps/preview/entitylist/getlist`) for Favorites, Want to go and custom lists. Large lists arrive in one response.
 - **Verified (2026-12-09, signed-in Starred list):** the Closed Places Finder found 6 permanently and 10 temporarily closed places among 200 rows in about 35 s. It was checked by injecting the built feature into the page; a run with the packaged extension loaded is still to do.
 - **Not supported yet:** the legacy **Starred places** list loads through a different internal call, so the lasso doesn't pick it up from the page. Import Takeout's `Saved Places.json` for starred places. (The Closed Places Finder does work on Starred.)
@@ -97,7 +97,7 @@ npm run typecheck
 These test against live Google services, so they're opt-in and never run in CI:
 
 ```bash
-LIVE=1 npx vitest run tests/live   # the date resolver against the real RPC (~22 requests)
+LIVE=1 npx vitest run tests/live   # the date resolver against the real RPC (~26 requests)
 npm run build && npm run e2e       # Playwright: loads the extension into Chromium on live Maps
 ```
 
