@@ -155,7 +155,7 @@ function build(root: ShadowRoot): void {
     );
     const section = h(
       'section',
-      { class: 'feat', title: f.description },
+      { class: 'feat', title: f.description, 'data-feature': f.id },
       h('div', { class: 'row' }, h('div', { class: 'name' }, f.name), sw),
       status,
       buttons.length ? h('div', { class: 'acts' }, ...buttons) : null,

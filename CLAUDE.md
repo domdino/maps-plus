@@ -35,7 +35,7 @@ npm run zip          # packaged zip for the Chrome Web Store
 npm run test         # vitest (unit; live tests are skipped unless LIVE=1)
 npm run lint
 npm run typecheck
-LIVE=1 npx vitest run tests/live   # resolver against Google's real RPC (~22 requests)
+LIVE=1 npx vitest run tests/live   # resolver against Google's real RPC (~26 requests)
 npm run e2e          # builds .output-e2e (scorecard hosts pre-granted) + Playwright on live Maps; PW_CHROMIUM_PATH optional
 ```
 
@@ -170,12 +170,20 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
      [2, PANOID] ]                                // 5 imageKey (optional)
    FILTER = [null ×10, [startSeconds, endSeconds]] // filterOptions.11 photoAge
    ```
-   Response: `[[0], metadata]` on success, `[[5,"generic","Search returned no images."]]` when empty. Capture month is at `metadata[6][7] = [year, month]`, the pano ID at `metadata[1][1]`, and the pano's coordinates at `metadata[5][0][1][0][2..3]`.
-3. Binary-search from 2 days before the start of the month to 2 days after its end (UTC). Search by location (the pano's own coordinates from step 2) without the pano ID, with `photoAge` set to the lower half. If imagery is found, keep that half. Otherwise keep the other half. Stop when the range is 2 seconds or less (21 halvings, 22 requests in total). Progress shows on the button ("Resolving… 12/21").
+   Response: `[[0], metadata]` on success, `[[5,"generic","Search returned no images."]]` when empty. Capture month is at `metadata[6][7] = [year, month]`, the pano ID at `metadata[1][1]`, and the pano's coordinates at `metadata[5][0][1][0][2..3]`. The other captures at the same spot (Street View's "time machine") are at `metadata[5][0][8] = [[linkedIndex, [year, month], …], …]`; the pano's own month is **not** in that list.
+   **photoAge filter rules (verified 2026-12-09):**
+   - Plain Unix seconds. Milliseconds get `[3, "generic", "seconds=…; GRASS returned error…"]`.
+   - It only matches the **newest (live) imagery** at a spot. Older captures never match any window, even a whole-month window by location.
+   - It is **ignored** when an `imageKey` (field 5) is also set: a 2010 window with the pano ID still returns the pano. So date-filtered searches are by location only.
+3. **Guards (added 2026-12-09):** if `metadata[5][0][8]` lists a capture newer than the pano's own month, stop with a `historical` error ("older imagery") before any filtered request. Then send one negative-control search with a window before Street View existed (2000–2005); if it finds imagery, stop with `filter-ignored`.
+4. Binary-search from 2 days before the start of the month to 2 days after its end (UTC). Search by location (the pano's own coordinates from step 2) without the pano ID, with `photoAge` set to the lower half. If imagery is found, keep that half. Otherwise keep the other half. Stop when the range is 2 seconds or less (21 halvings; 23 requests in total with the month lookup and the control). Progress shows on the button ("Resolving… 12/22").
+5. A real answer can't sit on the edge of a window padded by 2 days. If the search never hit (answer = window end) it stops with `no-match`; if it never missed (answer = window start), with `filter-ignored`. Never return an edge as a confident time.
 
-**UI:** a small pill-shaped button right after the "Image capture" label. If that label isn't found, a floating button appears in the bottom-left. On success it shows the time in the user's local time zone, with a tooltip containing UTC, "±N s", and the photo location's local time from the bundled offline `tz-lookup` (CC0). Clicking the result copies it. Results for a specific pano ID are cached for 30 days.
+**UI:** a small pill-shaped button right after the "Image capture" label. Errors show a short label on the pill and the full reason in its tooltip. If that label isn't found, a floating button appears in the bottom-left. On success it shows the time in the user's local time zone, with a tooltip containing UTC, "±N s", and the photo location's local time from the bundled offline `tz-lookup` (CC0). Clicking the result copies it. Results for a specific pano ID are cached for 30 days.
 
-**Limits explained in the UI tooltip:** it usually works only for the most recent imagery at a location, and it can break if Google changes its internal service.
+**Limits explained in the UI tooltip:** it only works for the most recent imagery at a location, and it can break if Google changes its internal service.
+
+**What broke on 2026-12-09 (and why the RPC was fine):** Google published 2026-04 imagery at the Times Square test spot, which turned the 2024-08 test pano (`ywskIOsAFskiKHt5fwIUWA`) into older imagery. Every filtered search then came back empty, the bisection climbed to the window end, and the old code reported `2024-09-02T23:59:59Z` with confidence. The request layout hadn't changed. The newest pano there, `cMFPKzl2FzYfDIZFmlyPtQ`, resolves to 2026-04-06 18:47:38 UTC ±1 s in 23 requests. The live test now picks the newest pano at the spot each run, and checks that the old pano gets the `historical` error.
 
 ## Feature 2 — Saved Places Lasso
 
@@ -281,6 +289,6 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 
 - Bulk-move or bulk-add selected places to another saved list (needs careful, confirmed-by-user writes).
 - Route-order sorting of the selection.
-- Street View: copy a clean share link, a "jump to older imagery" shortcut (per the schema, `ImageInformation.time` — `metadata[5][0][8]` — lists other capture dates; unverified).
+- Street View: copy a clean share link, a "jump to older imagery" shortcut (`metadata[5][0][8]` lists the other capture dates at a spot; verified 2026-12-09).
 - Resolve coordinates for Takeout CSV rows without them (rate-limited place-page lookups).
 - DOCX export.

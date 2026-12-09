@@ -57,10 +57,15 @@ async function openBox(page: Page): Promise<void> {
 /** Text of the Pano Date pill (lives in an open shadow root). */
 const pill = (page: Page) => page.locator('#maps-plus-pano-date').locator('button.pill');
 
+// Times Square. The 2024-08 pano became older imagery when Google published 2026-04 there
+// (seen 2026-12-09); if this spot is re-imaged again, update NEW_PANO (see tests/live).
+const svUrl = (lat: number, lng: number, pano: string) =>
+  `https://www.google.com/maps/@${lat},${lng},3a,75y,210h,90t/data=!3m7!1e1!3m5!1s${pano}!2e0!6shttps:%2F%2Fstreetviewpixels-pa.googleapis.com!7i16384!8i8192?hl=en`;
+const NEW_PANO = svUrl(40.7580145, -73.9856265, 'cMFPKzl2FzYfDIZFmlyPtQ');
+const OLD_PANO = svUrl(40.7580033, -73.9855681, 'ywskIOsAFskiKHt5fwIUWA');
+
 test('pano date: button appears once and resolves a capture time', async () => {
-  const page = await open(
-    'https://www.google.com/maps/@40.7580033,-73.9855681,3a,75y,210.41h,90.32t/data=!3m7!1e1!3m5!1sywskIOsAFskiKHt5fwIUWA!2e0!6shttps:%2F%2Fstreetviewpixels-pa.googleapis.com!7i16384!8i8192?hl=en',
-  );
+  const page = await open(NEW_PANO);
   await expect(pill(page)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('#maps-plus-pano-date')).toHaveCount(1);
   await expect(page.locator('#maps-plus-lasso-control')).toHaveCount(0); // old button is gone
@@ -71,9 +76,19 @@ test('pano date: button appears once and resolves a capture time', async () => {
   await pill(page).click();
   await expect(pill(page)).toHaveAttribute('data-state', 'done', { timeout: 45_000 });
   const title = await pill(page).getAttribute('title');
-  expect(title).toContain('2024-08');
+  expect(title).toContain('2026-04');
   expect(title).toContain('America/New_York');
   await page.screenshot({ path: 'test-results/pano-date.png' });
+});
+
+test('pano date: older imagery gets a clear error, not a guessed time', async () => {
+  const page = await open(OLD_PANO);
+  await expect(pill(page)).toBeVisible({ timeout: 30_000 });
+  await pill(page).click();
+  await expect(pill(page)).toHaveAttribute('data-state', 'error', { timeout: 45_000 });
+  await expect(pill(page)).toContainText('Older imagery');
+  expect(await pill(page).getAttribute('title')).toContain('2026-04');
+  await page.screenshot({ path: 'test-results/pano-date-older.png' });
 });
 
 test('lasso: captured places are selected and listed', async () => {
@@ -104,7 +119,9 @@ test('lasso: captured places are selected and listed', async () => {
   });
   await page.waitForTimeout(800);
   await openBox(page);
-  await expect(box(page).locator('.status').nth(1)).toHaveText('3 saved places known');
+  await expect(box(page).locator('[data-feature="saved-lasso"] .status')).toHaveText(
+    '3 saved places known',
+  );
   await box(page).getByRole('button', { name: 'Select an area' }).click();
   await expect(box(page).locator('.panel')).toBeHidden(); // box gets out of the way
   const overlay = page.locator('#maps-plus-lasso-overlay canvas');
@@ -192,9 +209,12 @@ test('neighborhood scorecard: layers over Sellwood, then a scorecard for an addr
   const layers = page.locator('#maps-plus-nbhd-layers');
   await expect(layers.locator('button.m').first()).toBeVisible({ timeout: 60_000 });
   await expect(layers.locator('canvas')).toHaveCount(1, { timeout: 60_000 });
-  await expect(box(page).locator('.status').nth(2)).toContainText('Walk score', {
-    timeout: 60_000,
-  });
+  await expect(box(page).locator('[data-feature="neighborhood"] .status')).toContainText(
+    'Walk score',
+    {
+      timeout: 60_000,
+    },
+  );
   await page.waitForTimeout(500);
   await page.screenshot({ path: 'test-results/neighborhood-layers.png' });
 

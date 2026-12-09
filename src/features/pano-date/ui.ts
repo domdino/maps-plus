@@ -29,14 +29,14 @@ const CSS =
 `;
 
 const LIMITS =
-  'Works best on the most recent imagery at a location. Relies on an undocumented Google ' +
+  'Only works on the most recent imagery at a location. Relies on an undocumented Google ' +
   'service and may stop working without notice. Technique by emily (itisem).';
 
 type State =
   | { kind: 'idle' }
   | { kind: 'running'; step: number; total: number }
   | { kind: 'done'; result: PanoDateResult }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string; detail?: string };
 
 let state: State = { kind: 'idle' };
 let current: StreetViewLocation | null = null;
@@ -70,7 +70,7 @@ function label(): { text: string; title: string } {
     case 'idle':
       return {
         text: 'Resolve date',
-        title: 'Find the exact capture time (≈21 requests).\n\n' + LIMITS,
+        title: 'Find the exact capture time (≈23 requests).\n\n' + LIMITS,
       };
     case 'running':
       return { text: `Resolving… ${state.step}/${state.total || '?'}`, title: LIMITS };
@@ -80,7 +80,10 @@ function label(): { text: string; title: string } {
         title: tooltip(state.result),
       };
     case 'error':
-      return { text: state.message, title: 'Click to try again.\n\n' + LIMITS };
+      return {
+        text: state.message,
+        title: (state.detail ? state.detail + '\n\n' : '') + 'Click to try again.\n\n' + LIMITS,
+      };
   }
 }
 
@@ -141,7 +144,8 @@ async function onClick(): Promise<void> {
   } catch (e) {
     if (key !== currentKey) return;
     log.debug(e);
-    state = { kind: 'error', message: shortError(e) };
+    const detail = e instanceof Error ? e.message : undefined;
+    state = { kind: 'error', message: shortError(e), detail };
   }
   render();
 }
@@ -150,6 +154,9 @@ function shortError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   if (/no official/i.test(m)) return 'No official imagery here';
   if (/capture month/i.test(m)) return 'No date for this pano';
+  if (/older imagery/i.test(m)) return 'Older imagery: exact time unavailable';
+  if (/ignored the date filter/i.test(m)) return 'Google ignored the date filter';
+  if (/no search in/i.test(m)) return 'Exact time not found';
   if (/429|rate/i.test(m)) return 'Google is rate-limiting; try later';
   return 'Couldn’t resolve date';
 }

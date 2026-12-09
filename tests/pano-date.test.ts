@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import ok from './fixtures/single-image-search.ok.json';
 import noResults from './fixtures/single-image-search.no-results.json';
+import historical from './fixtures/single-image-search.historical.json';
 import {
   buildSingleImageSearchRequest,
   parseSingleImageSearchResponse,
   type SearchParams,
 } from '@/features/pano-date/protobuf';
 import {
+  CONTROL_WINDOW,
   monthWindow,
+  newerCapture,
   resolvePanoDate,
   stepsNeeded,
   PanoDateError,
@@ -52,7 +55,20 @@ describe('parseSingleImageSearchResponse', () => {
       month: 8,
       lat: 40.75800333244899,
       lng: -73.98556809141381,
+      otherDates: [
+        { year: 2022, month: 8 },
+        { year: 2014, month: 6 },
+        { year: 2011, month: 8 },
+      ],
     });
+  });
+  it('reads the same pano after newer imagery replaced it (captured 2026-12-09)', () => {
+    const r = parseSingleImageSearchResponse(historical);
+    expect(r).toMatchObject({ ok: true, panoId: 'ywskIOsAFskiKHt5fwIUWA', year: 2024, month: 8 });
+    // The time-machine list now leads with a newer capture than the pano's own month.
+    expect(r.otherDates?.[0]).toEqual({ year: 2026, month: 4 });
+    expect(r.otherDates).toHaveLength(15);
+    expect(newerCapture(2024, 8, r.otherDates)).toEqual({ year: 2026, month: 4 });
   });
   it('reads NO_RESULTS', () => {
     expect(parseSingleImageSearchResponse(noResults)).toEqual({ ok: false, statusCode: 5 });
@@ -79,7 +95,7 @@ describe('resolvePanoDate', () => {
     return { fn, calls };
   }
 
-  it('finds the capture time within ±2 s in ~21 requests', async () => {
+  it('finds the capture time within ±2 s in ~23 requests', async () => {
     const truth = Date.UTC(2024, 7, 17, 14, 3, 27) / 1000;
     const { fn, calls } = fakeSearch(truth);
     const progress: number[] = [];
@@ -108,6 +124,51 @@ describe('resolvePanoDate', () => {
     await expect(
       resolvePanoDate({ lat: 0, lng: 0 }, async () => ({ ok: false, statusCode: 5 })),
     ).rejects.toBeInstanceOf(PanoDateError);
+  });
+
+  it('refuses older imagery without spending the bisection requests', async () => {
+    const calls: SearchParams[] = [];
+    const first = parseSingleImageSearchResponse(historical);
+    const err = await resolvePanoDate(
+      { lat: 40.758, lng: -73.9855, panoId: 'ywskIOsAFskiKHt5fwIUWA' },
+      async (p) => {
+        calls.push(p);
+        return first;
+      },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PanoDateError);
+    expect((err as PanoDateError).code).toBe('historical');
+    expect((err as PanoDateError).message).toContain('2026-04');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reports "filter ignored" when the negative control still finds imagery', async () => {
+    const calls: SearchParams[] = [];
+    const err = await resolvePanoDate({ lat: 0, lng: 0, panoId: 'x' }, async (p) => {
+      calls.push(p);
+      // Google ignoring photoAge: every request returns the pano.
+      return { ok: true, statusCode: 0, year: 2024, month: 8 };
+    }).catch((e: unknown) => e);
+    expect((err as PanoDateError).code).toBe('filter-ignored');
+    expect(calls).toHaveLength(2); // month lookup + control, no bisection
+    expect(calls[1]!.photoAge).toEqual(CONTROL_WINDOW);
+  });
+
+  it('never returns a window edge as the answer', async () => {
+    // Control passes but every month window matches → would converge on the window start.
+    const allHits = async (p: SearchParams) =>
+      p.photoAge === CONTROL_WINDOW
+        ? { ok: false, statusCode: 5 }
+        : { ok: true, statusCode: 0, year: 2024, month: 8 };
+    await expect(resolvePanoDate({ lat: 0, lng: 0, panoId: 'x' }, allHits)).rejects.toMatchObject({
+      code: 'filter-ignored',
+    });
+    // No window ever matches (the 2026-12-09 symptom) → would converge on the window end.
+    const noHits = async (p: SearchParams) =>
+      p.photoAge ? { ok: false, statusCode: 5 } : { ok: true, statusCode: 0, year: 2024, month: 8 };
+    await expect(resolvePanoDate({ lat: 0, lng: 0, panoId: 'x' }, noHits)).rejects.toMatchObject({
+      code: 'no-match',
+    });
   });
 
   it('can be aborted', async () => {
