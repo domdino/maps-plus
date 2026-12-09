@@ -6,6 +6,7 @@ Current features:
 
 1. **Pano Date Resolver**: adds a "Resolve date" button next to the Street View "Image capture: <Month Year>" label. It finds the capture time to within about 2 seconds.
 2. **Saved Places Lasso**: adds a map control. The user drags a circle (or draws a freehand lasso) over the map to select their saved places (Starred, Want to go, Favourites, custom lists). This opens a panel listing every selected place with a photo, name, category, and address. The list can be exported.
+3. **Closed Places Finder**: adds a "Find closed places" pill next to any open saved list (Starred included). It scrolls Google's own list, collects every row marked "Permanently closed" or "Temporarily closed", and shows them in a panel with a Show button per place. Removing a place is always the user's own click on Google's Delete; Maps Plus never deletes anything.
 
 ## Non-negotiable principles
 
@@ -66,6 +67,11 @@ src/
       panel.ts                 # results list UI + export actions
       index.ts                 # Feature wiring
       export/                  # common.ts, csv.ts, geojson.ts, kml.ts, html-report.ts
+    closed-scan/
+      rows.ts                  # parse a list row's visible text lines; summarize; saved-list URL test
+      scan.ts                  # scroll-and-read loop (DOM injected, unit-tested)
+      ui.ts                    # pill, results panel, Show + highlight, CSV export
+      index.ts                 # Feature wiring
   shared/
     maps-dom.ts                # ALL Google Maps DOM selectors/text matchers live here, nowhere else
     maps-url.ts                # parse @lat,lng,zoom / 3a Street View URLs, place URLs, CIDs
@@ -76,7 +82,8 @@ src/
     storage.ts                 # typed wrapper around chrome.storage.local (settings, places, cache)
     spa-watch.ts               # one throttled MutationObserver + URL-change hook
     dom.ts                     # h() element builder, shadow host helper, blob download, base CSS
-    i18n.ts                    # localised text matchers
+    i18n.ts                    # localised text matchers (incl. closed-status labels)
+    csv.ts                     # formula-safe CSV cells + BOM/CRLF writer (shared by exports)
     log.ts                     # [maps-plus:<feature>] debug logging, off by default
 tests/
   fixtures/                    # captured RPC responses, synthetic list payloads
@@ -111,10 +118,14 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - **Map container:** there is no `#scene`. The vector map is an _oversized_ `<canvas>` (a pan buffer, e.g. 1792×1280 at −246,−255) inside a zero-size wrapper inside a full-window container. The URL `@lat,lng` is the centre of that **full-window container**, not of the area to the right of the nav rail or side panel. With the Eiffel Tower at the URL centre, it rendered at window centre. `findMapCanvas()` walks up from the largest canvas to the first on-screen ancestor at least 200 px in size.
 - **Projection:** verified at zoom 16. Selection rings land on the Eiffel Tower and the Trocadéro. Zooms 3, 10, and 18 still need the manual check from the checklist.
 - **Map controls:** zoom buttons have `aria-label="Zoom in"/"Zoom out"` and `jsaction` containing `zoom.onZoomInClick` (hidden minimap duplicates also exist). "Show Your Location" sits directly above them. Our control stacks above that column.
-- **Nav rail "Saved":** visible text "Saved", no `aria-label`.
+- **Nav rail "Saved":** visible text "Saved", no `aria-label` (2026-12-09 in Chrome it exposes the accessible name "Saved"; the text matcher covers both).
+- **Globe view:** zoomed-out list views (e.g. opening Favorites at `3z`/`4z`) render as a 3D globe with no tilt in the URL, so flat Mercator maths is wrong there. The lasso only refuses zoom < 2 today. **Open item:** detect Globe and refuse it.
 - **`role="main"`:** absent on a bare map view. It only appears when a side panel is open.
 - **Street View in headless Chromium:** the pano doesn't render (no imagery message) and the "Image capture" label is absent, so the floating fallback is used. The inline placement still needs a manual check in real Chrome.
 - **Street View thumbnails** (`streetviewpixels-pa…/v1/thumbnail`, `/v1/tile`, `geo0.ggpht.com/cbk`, `cbk0.google.com/cbk`): all return **403** without a signed-in session. So there's no keyless photo fallback; the UI uses a placeholder.
+
+- **Saved list rows (checked 2026-12-09, en-US, signed-in Starred list):** the list scrolls inside the first `<div>` under `[role="main"]` with `overflow-y: auto|scroll` that overflows. Each place row is a `<button>` whose `jsaction` contains `mouseover:` and that has **no** `aria-label`. Its visible lines are `name`, `4.7(123)` and then a category/price line, or the status line `Permanently closed` / `Temporarily closed` in place of the category. Google's own Delete is a sibling `button[aria-label="Delete"]`, a 48 px × at the row's top-left that's `visibility: hidden` until the row is hovered.
+- **The saved-list panel shows at most 200 rows.** Scrolling stops loading there and there is no "load more", so a list of more than 200 places can only be scanned 200 at a time. Starred (200+) scanned in ~34 s with 600 ms steps.
 
 ## Feature 1 — Pano Date Resolver
 
@@ -155,7 +166,9 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 **Getting saved-place data (in this order):**
 
 1. **Read what the page already loaded (preferred).** `maps-main-world.content.ts` runs in the MAIN world at `document_start`. It wraps `fetch` and `XMLHttpRequest.open`, and for same-origin responses whose path matches `/maps/preview/entitylist/getlist` it strips `)]}'`, runs `parseGetlist()`, and posts the place records over `BRIDGE_CHANNEL`. It never makes requests of its own. Captured places are merged into `chrome.storage.local`.
-   - ⚠️ **The getlist response layout is UNVERIFIED.** It needs a signed-in session. The parser is structural (coordinate tuple → location block → place record → list record) so that it survives index changes. The expected concrete paths are documented in `data-source.ts`. **Next step:** open a saved list in DevTools, confirm the endpoint and the paths, add an anonymised fixture to `tests/fixtures/`, and pin the paths. If the endpoint differs, add it to `WATCHED` in the MAIN-world script.
+   - ✅ **getlist layout verified 2026-12-09** in a signed-in session (custom lists, Favorites, Travel plans). Fetched by XHR; a 278-place list arrives in one response (no pagination). The verified paths are pinned in `data-source.ts`, with an anonymised capture in `tests/fixtures/getlist.real.json`. Two bugs the real data exposed are fixed: every place record repeats the list **owner's** `[name, avatarUrl, gaiaId]`, and the avatar is on `googleusercontent.com`, so it must never be taken as a place photo; and `loc[2]` is `"<name>, <address>"` while `loc[4]` is the bare address. The CID derived from the id pair was checked by opening `?cid=` in Maps.
+   - getlist carries **no** rating, category, photo or open/closed status. Maps' list rows show those (including "Temporarily closed"), so they come from another request that isn't identified yet.
+   - ⚠️ **"Starred places" does not use getlist.** It loads through `/maps/_/MapsWizUi/data/batchexecute` (rpcids seen: `T4jwAf`, `Qt4aBe`; neither held the places in the capture). Starred is **not captured yet**. Takeout's `Saved Places.json` covers it. **Next step:** identify the batchexecute rpcid that returns starred places (and whatever carries row status), then add a parser for the `)]}'` + length-prefixed `["wrb.fr", rpcid, "<json string>"]` envelope.
    - The empty state offers "Open my Saved lists" (clicks the nav rail's Saved item) and Takeout import.
 2. **Import a file (fallback).** Google Takeout `Saved Places.json` (GeoJSON; both the old `Title/Location/Geo Coordinates` and the new `location.name/address` property layouts are handled), plus per-list CSVs (`Title, Note, URL, …`; the list name comes from the file name). Coordinates come from `!3d…!4d…`, `@lat,lng`, or `query=` in the URL. Rows without coordinates are counted and reported, not guessed. Resolving them from the place page is a TODO and must be rate-limited if built.
 3. **Never** ask for the user's Google password or cookies. Never make authenticated requests from another origin.
@@ -185,12 +198,26 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - Downloads use an `<a download>` blob link, **only when the user clicks an export button**, so the `downloads` permission isn't needed.
 - Map links: `?cid=` when known, otherwise `search/?api=1&query=lat,lng`.
 
+## Feature 3 — Closed Places Finder
+
+**Goal:** show which saved places Google now marks as closed so the user can clean their lists up. Works on Starred, which the lasso can't read.
+
+- **Source:** Google's own rendered list rows. There's no API key, no extra network request and no parsing of internal responses; the scan only scrolls the list Google already shows. Selectors live in `maps-dom.ts` (`findSavedListScroller`, `savedListRowButtons`, `rowLines`); status words in `i18n.ts` (`CLOSED_LABELS`, English only so far).
+- **When it shows:** the pill appears only while the URL is a saved list (`data=…!11m<n>…`) and is placed just right of the side panel. Leaving the list removes the pill and the panel and cancels a running scan.
+- **Scan:** start at the top, scroll by 90% of the viewport every 600 ms, read rows each step, and dedupe by the row's joined text lines. It stops after 4 checks at the bottom with no growth, or at 400 steps / 120 s, or on Cancel. The panel says when the result is partial, and when it hit Google's 200-row cap.
+- **Results panel:** "Permanently closed (n)" is listed first; "Temporarily closed (n)" is behind a toggle. **Show** scrolls Google's row into the centre and draws a highlight box in our own shadow host (Google's DOM is never restyled). CSV export columns: `name, status, rating, reviews, detail, list`.
+- **Trigger API:** `closed-scan/index.ts` exports `startClosedScan()` (same as clicking the pill) and `isClosedScanAvailable()` (a saved list is open), so shared UI can start a scan without reaching into `ui.ts`.
+- **No automated deletion, ever.** The user removes each place with Google's own Delete (hover the row, click the × at its top-left). Bulk delete would be an unconfirmed signed-in write, which the principles above rule out.
+- **Verified 2026-12-09** in a signed-in Chrome, by injecting the built feature into the Starred list: 200 rows checked, 6 permanently closed, 10 temporarily closed, matching a manual dry run. Show scrolled to and framed the right row.
+
 ## Testing checklist (manual, before each release)
 
 - [ ] Street View via search, via pegman drag, via shared link. The button appears once, inline next to "Image capture" in real Chrome, resolves, and resets when moving to a new pano.
 - [ ] Photosphere / old imagery shows a clean error.
 - [ ] Lasso at zoom 4, 12, 18 (z16 verified 2026-11-13). Circle and freehand. With the side panel open and collapsed. Near the antimeridian.
-- [ ] Saved lists are picked up when opened (**first real check of the getlist parser**).
+- [ ] Saved lists are picked up when opened with the extension loaded (getlist layout verified 2026-12-09; the end-to-end capture through the extension still needs a run in real Chrome).
+- [ ] Starred places (needs the batchexecute parser, not built yet).
+- [ ] Closed Places Finder on a short list (< 200), on Starred (200 cap note shown), with Cancel mid-scan, and after deleting a place (Show reports it's gone). Loaded as the real extension, not injected.
 - [ ] 0, 1, and 300+ selected places. The panel stays responsive. The request queue respects rate limits.
 - [ ] All export formats open correctly (Excel/Numbers, geojson.io, Google Earth/My Maps, browser print to PDF).
 - [ ] Turning each feature off in the options page fully removes its UI without a reload.

@@ -124,3 +124,46 @@ describe('Takeout GeoJSON', () => {
     expect(parseTakeoutGeoJson('{nope')).toEqual({ places: [], unresolved: [] });
   });
 });
+
+describe('parseGetlist (real layout, captured 2026-12-09, anonymised)', () => {
+  const real = readFileSync(new URL('./fixtures/getlist.real.json', import.meta.url), 'utf8');
+  const places = parseGetlist(JSON.parse(stripXssi(real)));
+
+  it('reads all three places with the list name', () => {
+    expect(places.map((p) => p.name)).toEqual([
+      'The Nest Family Cafe',
+      `44°16'13.8"N 71°18'11.7"W`,
+      'Honeymoon Covered Bridge',
+    ]);
+    expect(places.every((p) => p.lists.join() === 'DRONE')).toBe(true);
+  });
+
+  it('uses the bare address, not "<name>, <address>"', () => {
+    expect(places[0]!.address).toBe('25 Orchard View Dr Unit 1, Londonderry, NH 03053');
+    expect(places[2]!.address).toBeUndefined();
+  });
+
+  it('never mistakes the list owner avatar for a place photo', () => {
+    expect(places.map((p) => p.photoUrl)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('derives the CID that opens the right place (verified in Maps)', () => {
+    expect(places[0]!.cid).toBe('16180828078702294075');
+    expect(places[0]!.key).toBe('cid:16180828078702294075');
+  });
+
+  it('handles dropped pins (no ids) and keeps notes as plain text', () => {
+    expect(places[1]).toMatchObject({
+      lat: 44.270489,
+      lng: -71.303246,
+      note: 'Summit pin, <b>windy</b>',
+    });
+    expect(places[1]!.cid).toBeUndefined();
+  });
+
+  it('never leaks owner details into any field', () => {
+    const blob = JSON.stringify(places);
+    expect(blob).not.toContain('Test User');
+    expect(blob).not.toContain('100000000000000000001');
+  });
+});

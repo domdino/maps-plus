@@ -23,7 +23,7 @@ Technique by **emily ([itisem](https://github.com/itisem))**: see [pano-date.emi
 
 ### Saved Places Lasso
 
-A new map control (above the zoom buttons) lets you **drag a circle**, or hold **Shift** and draw a **freehand lasso**, around an area. A panel then lists every one of your saved places inside it (Starred, Want to go, Favourites, your own lists) with name, address, category, list, your note, and a photo where one is available.
+A new map control (above the zoom buttons) lets you **drag a circle**, or hold **Shift** and draw a **freehand lasso**, around an area. A panel then lists every one of your saved places inside it (Want to go, Favourites, your own lists; Starred via Takeout import for now) with name, address, category, list, your note, and a photo where one is available.
 
 - Sort by distance, name, or list. Filter by list. Remove rows you don't want.
 - Export to **CSV** (opens cleanly in Excel and Numbers), **GeoJSON**, **KML** (Google Earth and My Maps), or a self-contained, print-ready **HTML report** with photos embedded. Use your browser's Print → Save as PDF to get a PDF.
@@ -62,10 +62,23 @@ Maps Plus **does not collect or transmit any user data**. There are no analytics
 
 No `tabs`, `cookies`, `webRequest`, `scripting`, `downloads`, or `<all_urls>`. Exports are saved with a normal download link.
 
+### Closed Places Finder
+
+Open any saved list, Starred included, and click **Find closed places** next to it. Maps Plus scrolls through the list and shows every place Google now marks **Permanently closed** (and, behind a toggle, **Temporarily closed**).
+
+- **Show** jumps Google's list to that place and highlights it. Hover the row and click Google's own **×** at its top-left to remove it. Maps Plus never deletes anything for you.
+- Export the closed places to **CSV**.
+- Google's list panel only shows the first 200 places of a list. For bigger lists, delete the closed ones, then scan again to reach more.
+- No API key and no extra requests: it only reads what Google Maps shows you.
+
 ## Status and known limits
 
 - **Verified on live Maps (2026-11-13, en-US):** the date resolver end to end (a Times Square pano resolved to 2024-08-22 15:26:13 UTC in 22 requests); the lasso projection at zoom 16 (selection rings land on the right landmarks); control placement; exports.
-- **Not yet verified:** the layout of Maps' saved-list responses (`/maps/preview/entitylist/getlist`). That needs a signed-in session to check. The parser is deliberately structural, so it doesn't depend on exact positions, and [data-source.ts](src/features/saved-lasso/data-source.ts) documents what to check. **If your lists aren't picked up, please open an issue.** Takeout import works either way.
+- **Verified (2026-12-09, signed-in session):** the saved-list response layout (`/maps/preview/entitylist/getlist`) for Favorites, Want to go and custom lists. Large lists arrive in one response.
+- **Verified (2026-12-09, signed-in Starred list):** the Closed Places Finder found 6 permanently and 10 temporarily closed places among 200 rows in about 35 s. It was checked by injecting the built feature into the page; a run with the packaged extension loaded is still to do.
+- **Not supported yet:** the legacy **Starred places** list loads through a different internal call, so the lasso doesn't pick it up from the page. Import Takeout's `Saved Places.json` for starred places. (The Closed Places Finder does work on Starred.)
+- Closed-status matching is English-only for now.
+- **Not yet checked:** the full capture flow with the extension loaded in a signed-in Chrome, and zoomed-out Globe view (the lasso assumes a flat map, so zoom in before selecting).
 - The "Image capture" label is matched by its English text. In other languages the button floats in the bottom-left corner instead.
 - Google's keyless Street View thumbnail endpoints now require a signed-in session, so without an API key, places with no photo show a placeholder.
 

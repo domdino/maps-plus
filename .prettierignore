@@ -2,3 +2,4 @@
 .wxt/
 node_modules/
 package-lock.json
+tests/fixtures/getlist.real.json

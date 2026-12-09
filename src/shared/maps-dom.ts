@@ -147,6 +147,42 @@ export function findSavedNavButton(): HTMLElement | null {
   return null;
 }
 
+/**
+ * The scrolling container of an open saved list (Starred places or any custom list).
+ * Last checked: 2026-12-09 (en-US, signed-in Starred list) — the first <div> inside
+ * `[role="main"]` whose computed overflow-y is auto/scroll and that actually overflows.
+ */
+export function findSavedListScroller(): HTMLElement | null {
+  const main = document.querySelector('[role="main"]');
+  if (!main) return null;
+  for (const el of main.querySelectorAll<HTMLElement>('div')) {
+    const oy = getComputedStyle(el).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 20) return el;
+  }
+  return null;
+}
+
+/**
+ * Place rows inside a saved list. Last checked: 2026-12-09 — each row is a <button> with a
+ * `jsaction` containing "mouseover:" and NO aria-label (the "Add a place" and per-row "Delete"
+ * buttons do have aria-labels, which is how they're excluded). Its innerText lines are
+ * `name | 4.7(123) | <category or "Permanently closed">`. Google's own "Delete" button for the
+ * row is a sibling with aria-label "Delete" (we never click it).
+ */
+export function savedListRowButtons(scroller: ParentNode): HTMLElement[] {
+  return [
+    ...scroller.querySelectorAll<HTMLElement>('button[jsaction*="mouseover:"]:not([aria-label])'),
+  ];
+}
+
+/** Visible text lines of a row (what the user sees, top to bottom). */
+export function rowLines(row: HTMLElement): string[] {
+  return (row.innerText || row.textContent || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
 function isVisible(el: Element): boolean {
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0;

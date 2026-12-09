@@ -9,24 +9,38 @@
  *    per-list CSVs (Title, Note, URL, …) from Google Takeout → "Maps (your places)" / "Saved".
  *
  * ── getlist response layout ─────────────────────────────────────────────────────────────────
- * STATUS: UNVERIFIED. Google does not document this endpoint and it needs a signed-in session,
- * so the layout below has not yet been checked by a maintainer in DevTools. The parser is
- * therefore *structural*: it doesn't depend on exact indices, only on these shapes, which are
- * the ones Maps uses throughout its JSPB payloads:
+ * STATUS: VERIFIED 2026-12-09 against a signed-in session (custom lists, Favorites, Travel plans;
+ * Favorites' 278 places arrive in ONE response, no pagination). Fetched by XHR. Anonymised
+ * capture: tests/fixtures/getlist.real.json.
+ *
+ *   root[0][0]        [listId, 1, null, 1, 1]
+ *   root[0][3]        OWNER: [displayName, avatarUrl (lh3.googleusercontent.com/a-/…), gaiaId]
+ *   root[0][4]        list name ("DRONE", "Favorites" …)
+ *   root[0][8][i]     place record (13 fields):
+ *     place[1]          location: [null, null, "<name>, <address>", null, "<address>",
+ *                                  [null, null, lat, lng], ["<int64>", "<int64>"], "/g/…"]
+ *                       (dropped pins: empty strings, no ids)
+ *     place[2]          name (dropped pins: the coordinate string, e.g. 44°11'56.3"N …)
+ *     place[3]          note ("" when none)
+ *     place[9]          [addedSeconds, nanos]
+ *     place[12]         OWNER tuple again (never a place photo!)
+ *   The id pair is two signed int64s: unsigned(second) is the CID (verified: ?cid= opens the
+ *   right place); hex(unsigned(a)):hex(unsigned(b)) is the feature id.
+ *
+ * NOT in getlist: rating, category, photo, open/closed status. Maps renders those in list rows
+ * from other data; we get them only via the user's Places API key.
+ *
+ * NOT VIA getlist: the legacy "Starred places" list loads through
+ * /maps/_/MapsWizUi/data/batchexecute (rpcids seen: T4jwAf, Qt4aBe; neither carried the places
+ * in our capture). Starred is therefore not captured yet; Takeout's Saved Places.json covers it.
+ *
+ * The parser stays *structural* (coordinate → location → place → list), so small index shifts
+ * don't break it, but prefers the verified positions above where they match:
  *
  *   coordinate    [null, null, <lat: number>, <lng: number>]
  *   location      [ …, "<address>", <coordinate>, [<feature-id parts>], … ]   (contains a coordinate)
  *   place record  [ …, <location>, "<name>", "<note>?", … ]                  (contains a location)
  *   list record   [ …, "<list name>", …, [<place record>, …], … ]
- *
- * Expected (to be confirmed) concrete paths, documented so a maintainer can verify quickly:
- *   list name   ≈ root[0][4]
- *   places      ≈ root[0][8][i]
- *   name        ≈ place[2]          note ≈ place[3]
- *   address     ≈ place[1][4]       lat/lng ≈ place[1][5][2..3]
- *   feature id  ≈ place[1][6]       (pair of ids → "0x…:0x…" or decimal CID)
- *
- * When you verify, add an anonymised capture to tests/fixtures/ and pin the paths here.
  */
 import { cidFromFeatureId, latLngFromPlaceUrl } from '@/shared/maps-url';
 import { sanitizePlace, type SavedPlace } from '@/shared/places';
@@ -127,19 +141,38 @@ interface RawPlace {
 }
 
 /** Try to read one place record. `rec` must directly contain a location block. */
+/** Google account avatars (the list owner) live on the same host as place photos. */
+const AVATAR_RE = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\/a-?\//;
+const PHOTO_RE = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//;
+
+/** [displayName, avatarUrl, gaiaId]: the list owner, repeated inside every place record. */
+function isOwnerTuple(x: J): boolean {
+  return (
+    Array.isArray(x) &&
+    x.length <= 4 &&
+    typeof x[1] === 'string' &&
+    AVATAR_RE.test(x[1]) &&
+    (x[2] === undefined || (typeof x[2] === 'string' && /^\d{10,}$/.test(x[2])))
+  );
+}
+
 function readPlace(rec: J[]): RawPlace | null {
   const locIdx = rec.findIndex((x) => Array.isArray(x) && x.some(isCoord));
   if (locIdx === -1) return null;
   const loc = rec[locIdx] as J[];
   const coord = loc.find(isCoord) as [null, null, number, number];
   const strings = rec.filter((x, i) => i !== locIdx && isTextish(x)) as string[];
-  const address = (loc.filter(isTextish) as string[]).sort((a, b) => b.length - a.length)[0];
+  // Verified layout: loc[4] is the bare address (loc[2] is "<name>, <address>").
+  const address = isTextish(loc[4])
+    ? loc[4]
+    : (loc.filter(isTextish) as string[]).sort((a, b) => a.length - b.length)[0];
   const name = strings.find((s) => s !== address);
   if (!name) return null;
   const note = strings.slice(strings.indexOf(name) + 1).find((s) => s !== address && s !== name);
+  const withoutOwner = rec.filter((x) => !isOwnerTuple(x));
   const photoUrl = find(
-    rec,
-    (x) => typeof x === 'string' && /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//.test(x),
+    withoutOwner,
+    (x) => typeof x === 'string' && PHOTO_RE.test(x) && !AVATAR_RE.test(x),
     4,
   ) as string | undefined;
   return { name, note, address, lat: coord[2], lng: coord[3], ...ids(loc), photoUrl };
