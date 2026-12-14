@@ -1,6 +1,7 @@
 import type { Feature } from '../registry';
 import { findMapCanvas, mapCanvasRect, sidePanelRect, type Rect } from '@/shared/maps-dom';
-import { latLngFromPlaceUrl, parseMapView, parseStreetView } from '@/shared/maps-url';
+import { parseMapView, parseStreetView } from '@/shared/maps-url';
+import { mapTarget } from '@/shared/map-target';
 import { send } from '@/shared/messaging';
 import { fromScreen, zoomFromMeters, type Viewport } from '@/shared/projection';
 import { onDomChange, onUrlChange, waitForStable } from '@/shared/spa-watch';
@@ -152,21 +153,7 @@ function onFocus(): void {
 }
 
 function spotTarget(): SpotTarget | null {
-  const href = location.href;
-  const pin = /!3d-?\d/.test(href) ? latLngFromPlaceUrl(href) : null;
-  if (pin) {
-    const m = /\/maps\/place\/([^/@]+)/.exec(location.pathname);
-    const name = m?.[1] ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : '';
-    return {
-      ...pin,
-      title: name.slice(0, 120) || `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`,
-      isPin: true,
-    };
-  }
-  const v = parseMapView(href);
-  return v
-    ? { lat: v.lat, lng: v.lng, title: `${v.lat.toFixed(5)}, ${v.lng.toFixed(5)}`, isPin: false }
-    : null;
+  return mapTarget(location.href);
 }
 
 async function scoreSpot(): Promise<void> {

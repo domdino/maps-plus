@@ -1,11 +1,17 @@
 /**
  * Results panel: one row per selected place with thumbnail, name, category, address, lists and
- * note. Remove rows, sort, filter by list, export. All text goes in via textContent.
+ * note. Remove rows, sort (incl. distance from home), filter by list, hide closed places, put
+ * stops in order and make a day route, export. All text goes in via textContent.
  */
 import { BASE_CSS, downloadBlob, h, removeHost, shadowHost } from '@/shared/dom';
 import type { SavedPlace } from '@/shared/places';
 import { details, imageDataUrl, withDetails } from './enrich';
 import { haversine } from './geometry';
+import { fmtDistance } from '@/shared/units';
+import type { HomeBase } from '@/shared/home-base';
+import type { ClosedMatch } from '@/shared/closed-index';
+import { move, routeLinks, withHome, type RouteStop, type TravelMode } from './route';
+import { toRouteChecklistHtml, toRouteCsv, type ChecklistStop } from './export/route-checklist';
 import { exportFileName, mapsUrl, type ExportPlace, type SelectionSummary } from './export/common';
 import { toCsv } from './export/csv';
 import { toGeoJson } from './export/geojson';
@@ -45,14 +51,41 @@ li { display: grid; grid-template-columns: 64px 1fr auto; gap: 10px; padding: 10
 .empty { padding: 24px 16px; color: var(--mp-muted); display: grid; gap: 10px; }
 .empty p { margin: 0; }
 .status { font-size: 12px; color: var(--mp-muted); min-height: 16px; }
+.badge { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 1px 6px; margin: 2px 0; }
+.badge.permanent { background: #c5221f; color: #fff; }
+.badge.temporary { background: #fbbc04; color: #202124; }
+.home { color: var(--mp-accent); }
+.chk { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
+li.closed .name { color: var(--mp-muted); }
+li[draggable="true"] { cursor: grab; }
+li.drag-over { box-shadow: inset 0 3px 0 var(--mp-accent); }
+li .side { display: grid; gap: 2px; align-content: start; justify-items: center; }
+.mv { font: inherit; border: none; background: none; color: var(--mp-muted); width: 28px; height: 22px; border-radius: 6px; }
+.mv:hover { background: var(--mp-hover); color: var(--mp-fg); }
+.mv[disabled] { visibility: hidden; }
+.route { border: 1px solid var(--mp-line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; font-size: 12px; }
+.route .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.route a { color: var(--mp-accent); font-weight: 600; }
+.route .hint { color: var(--mp-muted); }
 `;
 
-type SortKey = 'distance' | 'name' | 'list';
+type SortKey = 'distance' | 'home' | 'name' | 'list' | 'custom';
 
 export interface PanelData {
   places: SavedPlace[];
   selection: SelectionSummary;
   embedImages: boolean;
+  /** The user's home base, if they set one. */
+  home: HomeBase | null;
+  /** Matches places against saved Closed Places Finder scans (null when none were saved). */
+  closed: ((p: SavedPlace) => ClosedMatch | null) | null;
+}
+
+const CLOSED_LABEL = { permanent: 'Permanently closed', temporary: 'Temporarily closed' } as const;
+
+function ago(t: number, now = Date.now()): string {
+  const d = Math.round((now - t) / 86_400_000);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
 export interface EmptyStateActions {
@@ -151,15 +184,30 @@ export function openResults(data: PanelData, onClose: () => void): void {
   let places = data.places.slice();
   let sort: SortKey = 'distance';
   let listFilter = '';
+  let hideClosed = false;
+  /** Keys in the user's own order (sort = 'custom'). */
+  let order: string[] = [];
+  let routeOpen = false;
+  let mode: TravelMode = 'driving';
+  let homeStart = !!data.home;
+  let homeEnd = !!data.home;
   const enriched = new Map<string, SavedPlace>();
+  const home = data.home;
+  const closedOf = new Map<string, ClosedMatch>();
+  if (data.closed) {
+    for (const p of places) {
+      const m = data.closed(p);
+      if (m) closedOf.set(p.key, m);
+    }
+  }
 
   const selDesc =
     data.selection.kind === 'circle'
-      ? `Circle · ${(data.selection.radiusKm ?? 0).toFixed(2)} km radius`
+      ? `Circle · ${fmtDistance((data.selection.radiusKm ?? 0) * 1000)} radius`
       : 'Freehand lasso';
   const { body, header } = frame(
     `${places.length} saved place${places.length === 1 ? '' : 's'}`,
-    selDesc,
+    home ? `${selDesc} · Home: ${home.label}` : selDesc,
     onClose,
   );
   const titleEl = header.querySelector('h2')!;
@@ -169,8 +217,10 @@ export function openResults(data: PanelData, onClose: () => void): void {
     'select',
     { 'aria-label': 'Sort by' },
     h('option', { value: 'distance' }, 'Distance'),
+    home ? h('option', { value: 'home' }, 'From home') : null,
     h('option', { value: 'name' }, 'Name'),
     h('option', { value: 'list' }, 'List'),
+    h('option', { value: 'custom' }, 'Your order'),
   );
   const listSel = h(
     'select',
@@ -179,24 +229,48 @@ export function openResults(data: PanelData, onClose: () => void): void {
     ...allLists.map((l) => h('option', { value: l }, l)),
   );
   sortSel.addEventListener('change', () => {
-    sort = sortSel.value as SortKey;
+    setSort(sortSel.value as SortKey);
     renderList();
   });
   listSel.addEventListener('change', () => {
     listFilter = listSel.value;
     renderList();
   });
+  const hideBox = h('input', { type: 'checkbox' });
+  hideBox.addEventListener('change', () => {
+    hideClosed = hideBox.checked;
+    renderList();
+  });
+  const hideLabel = closedOf.size
+    ? h('label', { class: 'chk' }, hideBox, `Hide closed (${closedOf.size})`)
+    : null;
   const status = h('div', { class: 'status', role: 'status' });
   const exportBtns = (['CSV', 'GeoJSON', 'KML', 'HTML report'] as const).map((label) => {
     const b = h('button', { class: 'chipbtn', type: 'button' }, label);
     b.addEventListener('click', () => void doExport(label, b));
     return b;
   });
+  const routeBtn = h(
+    'button',
+    { class: 'chipbtn', type: 'button', 'aria-expanded': 'false' },
+    'Day route…',
+  );
+  routeBtn.addEventListener('click', () => {
+    routeOpen = !routeOpen;
+    routeBtn.setAttribute('aria-expanded', String(routeOpen));
+    if (routeOpen && sort !== 'custom') setSort('custom');
+    renderList();
+  });
+  const routeBox = h('div', { class: 'route', hidden: '' });
   header.append(
-    h('div', { class: 'controls' }, sortSel, listSel),
-    h('div', { class: 'exports' }, ...exportBtns),
+    h('div', { class: 'controls' }, sortSel, listSel, hideLabel),
+    h('div', { class: 'exports' }, ...exportBtns, routeBtn),
+    routeBox,
     status,
   );
+  if (closedOf.size) {
+    status.textContent = `${closedOf.size} of these ${closedOf.size === 1 ? 'is' : 'are'} closed, from your Find closed places scans.`;
+  }
 
   const ul = h('ul');
   body.append(ul);
@@ -227,25 +301,182 @@ export function openResults(data: PanelData, onClose: () => void): void {
     if (addr && !addr.textContent && full.address) addr.textContent = full.address;
   }
 
-  function visible(): SavedPlace[] {
+  /** Switch sort; entering 'custom' starts from whatever order is on screen. */
+  function setSort(next: SortKey): void {
+    if (next === 'custom' && sort !== 'custom') order = sorted(sort).map((p) => p.key);
+    sort = next;
+    sortSel.value = next;
+  }
+
+  function sorted(key: SortKey): SavedPlace[] {
     const c = data.selection.center;
-    const list = listFilter ? places.filter((p) => p.lists.includes(listFilter)) : places.slice();
+    const rank = new Map(order.map((k, i) => [k, i]));
     const by: Record<SortKey, (a: SavedPlace, b: SavedPlace) => number> = {
       distance: (a, b) => haversine(c, a) - haversine(c, b),
+      home: (a, b) => (home ? haversine(home, a) - haversine(home, b) : 0),
       name: (a, b) => a.name.localeCompare(b.name),
       list: (a, b) =>
         (a.lists[0] ?? '').localeCompare(b.lists[0] ?? '') || a.name.localeCompare(b.name),
+      custom: (a, b) => (rank.get(a.key) ?? 1e9) - (rank.get(b.key) ?? 1e9),
     };
-    return list.sort(by[sort]);
+    return places.slice().sort(by[key]);
+  }
+
+  function visible(): SavedPlace[] {
+    return sorted(sort).filter(
+      (p) => (!listFilter || p.lists.includes(listFilter)) && !(hideClosed && closedOf.has(p.key)),
+    );
+  }
+
+  /** Reorder within the visible rows; hidden rows keep their place. */
+  function reorder(key: string, toKey: string | null, delta = 0): void {
+    if (sort !== 'custom') setSort('custom');
+    const from = order.indexOf(key);
+    if (from < 0) return;
+    let to: number;
+    if (toKey) {
+      to = order.indexOf(toKey);
+      if (to < 0 || to === from) return;
+    } else {
+      const vis = visible().map((p) => p.key);
+      const vi = vis.indexOf(key) + delta;
+      const target = vis[vi];
+      if (!target) return;
+      to = order.indexOf(target);
+    }
+    order = move(order, from, to);
+    renderList();
+    ul.querySelector<HTMLElement>(
+      `li[data-key="${globalThis.CSS.escape(key)}"] .mv[data-dir="${delta < 0 ? 'up' : 'down'}"]`,
+    )?.focus();
+  }
+
+  let dragKey: string | null = null;
+
+  function renderRoute(items: SavedPlace[]): void {
+    routeBox.hidden = !routeOpen;
+    if (!routeOpen) return;
+    const modeSel = h(
+      'select',
+      { 'aria-label': 'Travel mode' },
+      h('option', { value: 'driving' }, 'Driving'),
+      h('option', { value: 'walking' }, 'Walking'),
+      h('option', { value: 'bicycling' }, 'Cycling'),
+    );
+    modeSel.value = mode;
+    modeSel.addEventListener('change', () => {
+      mode = modeSel.value as TravelMode;
+      renderList();
+    });
+    const startBox = h('input', { type: 'checkbox' });
+    startBox.checked = homeStart && !!home;
+    startBox.disabled = !home;
+    startBox.addEventListener('change', () => {
+      homeStart = startBox.checked;
+      renderList();
+    });
+    const endBox = h('input', { type: 'checkbox' });
+    endBox.checked = homeEnd && !!home;
+    endBox.disabled = !home;
+    endBox.addEventListener('change', () => {
+      homeEnd = endBox.checked;
+      renderList();
+    });
+    const homeTip = home ? '' : 'Set a home base from the Maps Plus box first';
+    const stops = routeStops(items);
+    const links = stops.length >= 2 ? routeLinks(stops, mode) : [];
+    const linkEls = links.map((l, i) =>
+      h(
+        'a',
+        { href: l.url, target: '_blank', rel: 'noopener noreferrer' },
+        links.length === 1
+          ? `Open route in Google Maps (${stops.length} stops)`
+          : `Part ${i + 1}: stops ${l.from + 1}–${l.to + 1}`,
+      ),
+    );
+    const html = h('button', { class: 'chipbtn', type: 'button' }, 'Checklist (HTML)');
+    const csv = h('button', { class: 'chipbtn', type: 'button' }, 'Checklist (CSV)');
+    html.disabled = csv.disabled = !links.length;
+    html.addEventListener('click', () => void exportRoute('html', items, html));
+    csv.addEventListener('click', () => void exportRoute('csv', items, csv));
+    routeBox.replaceChildren(
+      h(
+        'div',
+        { class: 'row' },
+        modeSel,
+        h('label', { class: 'chk', title: homeTip }, startBox, 'Start at home'),
+        h('label', { class: 'chk', title: homeTip }, endBox, 'End at home'),
+      ),
+      links.length
+        ? h('div', { class: 'row' }, ...linkEls)
+        : h('div', { class: 'hint' }, 'A route needs at least two stops.'),
+      h('div', { class: 'row' }, html, csv),
+      h(
+        'div',
+        { class: 'hint' },
+        links.length > 1
+          ? 'Google allows 11 stops per directions link, so this route is split into parts that start where the last one ended.'
+          : 'Drag places (or use ↑ ↓) to change the order. Hidden and removed places are left out.',
+      ),
+    );
+  }
+
+  /** The route's stops: optional home, then the places in on-screen order, then optional home. */
+  function routeStops(items: SavedPlace[]): RouteStop[] {
+    const homeStop: RouteStop | null = home ? { name: 'Home', lat: home.lat, lng: home.lng } : null;
+    return withHome(
+      items.map((p) => ({ name: p.name, lat: p.lat, lng: p.lng, placeId: p.placeId })),
+      homeStop,
+      { start: homeStart, end: homeEnd },
+    );
+  }
+
+  async function exportRoute(
+    kind: 'html' | 'csv',
+    items: SavedPlace[],
+    btn: HTMLButtonElement,
+  ): Promise<void> {
+    btn.disabled = true;
+    try {
+      const full: ExportPlace[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const p = items[i]!;
+        status.textContent = `Gathering details ${i + 1}/${items.length}…`;
+        full.push(enriched.get(p.key) ?? withDetails(p, await details(p)));
+      }
+      const homeItem: ChecklistStop | null = home
+        ? { kind: 'home', label: home.label, lat: home.lat, lng: home.lng }
+        : null;
+      const stops: ChecklistStop[] = [
+        ...(homeItem && homeStart ? [homeItem] : []),
+        ...full.map((place): ChecklistStop => ({ kind: 'place', place })),
+        ...(homeItem && homeEnd ? [homeItem] : []),
+      ];
+      const links = routeLinks(routeStops(items), mode);
+      const blob =
+        kind === 'html'
+          ? new Blob([toRouteChecklistHtml(stops, links, mode)], {
+              type: 'text/html;charset=utf-8',
+            })
+          : new Blob([toRouteCsv(stops)], { type: 'text/csv;charset=utf-8' });
+      downloadBlob(blob, exportFileName(full, kind).replace(/^maps-plus-/, 'maps-plus-route-'));
+      status.textContent = `Exported a ${stops.length}-stop route checklist.`;
+    } catch {
+      status.textContent = 'Export failed. Try again, or turn on debug logging in options.';
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function renderList(): void {
     observer?.disconnect();
     const items = visible();
     titleEl.textContent = `${items.length} saved place${items.length === 1 ? '' : 's'}`;
+    const custom = sort === 'custom';
     ul.replaceChildren(
-      ...items.map((p) => {
+      ...items.map((p, idx) => {
         const e = enriched.get(p.key) ?? p;
+        const closed = closedOf.get(p.key);
         const remove = h(
           'button',
           {
@@ -258,16 +489,56 @@ export function openResults(data: PanelData, onClose: () => void): void {
         );
         remove.addEventListener('click', () => {
           places = places.filter((x) => x.key !== p.key);
+          order = order.filter((k) => k !== p.key);
           renderList();
         });
-        const km = haversine(data.selection.center, p) / 1000;
+        const up = h(
+          'button',
+          {
+            class: 'mv',
+            type: 'button',
+            'data-dir': 'up',
+            'aria-label': `Move ${p.name} up`,
+            title: 'Move up',
+          },
+          '↑',
+        );
+        const down = h(
+          'button',
+          {
+            class: 'mv',
+            type: 'button',
+            'data-dir': 'down',
+            'aria-label': `Move ${p.name} down`,
+            title: 'Move down',
+          },
+          '↓',
+        );
+        up.disabled = idx === 0;
+        down.disabled = idx === items.length - 1;
+        up.addEventListener('click', () => reorder(p.key, null, -1));
+        down.addEventListener('click', () => reorder(p.key, null, 1));
+        const meta = [
+          p.lists.join(', '),
+          `${fmtDistance(haversine(data.selection.center, p))} from centre`,
+        ].filter(Boolean);
         const li = h(
           'li',
-          { 'data-key': p.key },
+          { 'data-key': p.key, draggable: 'true', class: closed ? 'closed' : '' },
           h('img', { class: 'thumb', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
           h(
             'div',
             {},
+            closed
+              ? h(
+                  'span',
+                  {
+                    class: `badge ${closed.status}`,
+                    title: `Found by Find closed places on “${closed.list}”, ${ago(closed.at)}`,
+                  },
+                  CLOSED_LABEL[closed.status],
+                )
+              : null,
             h(
               'a',
               { class: 'name', href: mapsUrl(p), target: '_blank', rel: 'noopener noreferrer' },
@@ -278,14 +549,37 @@ export function openResults(data: PanelData, onClose: () => void): void {
             h(
               'div',
               { class: 'lists' },
-              [p.lists.join(', '), km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`]
-                .filter(Boolean)
-                .join(' · '),
+              meta.join(' · '),
+              home
+                ? h('span', { class: 'home' }, ` · ${fmtDistance(haversine(home, p))} from home`)
+                : null,
             ),
             p.note ? h('div', { class: 'note' }, p.note) : null,
           ),
-          remove,
+          h('div', { class: 'side' }, remove, custom ? up : null, custom ? down : null),
         );
+        li.addEventListener('dragstart', (ev) => {
+          dragKey = p.key;
+          ev.dataTransfer?.setData('text/plain', p.name);
+          if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
+        });
+        li.addEventListener('dragover', (ev) => {
+          if (!dragKey || dragKey === p.key) return;
+          ev.preventDefault();
+          li.classList.add('drag-over');
+        });
+        li.addEventListener('dragleave', () => li.classList.remove('drag-over'));
+        li.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          li.classList.remove('drag-over');
+          const k = dragKey;
+          dragKey = null;
+          if (k && k !== p.key) {
+            if (sort !== 'custom') setSort('custom');
+            reorder(k, p.key);
+          }
+        });
+        li.addEventListener('dragend', () => (dragKey = null));
         if (e.photoUrl) li.querySelector('img')!.src = e.photoUrl;
         observer?.observe(li);
         return li;
@@ -301,6 +595,7 @@ export function openResults(data: PanelData, onClose: () => void): void {
           h('span'),
         ),
       );
+    renderRoute(items);
   }
 
   async function doExport(

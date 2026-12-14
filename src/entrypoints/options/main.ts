@@ -2,6 +2,8 @@ import { browser } from 'wxt/browser';
 import { FEATURES, isEnabled } from '@/features/registry';
 import { h } from '@/shared/dom';
 import { NEIGHBORHOOD_ORIGINS } from '@/features/neighborhood/access';
+import { clearHomeBase, getHomeBase } from '@/shared/home-base';
+import { clearClosedScans, getClosedScans } from '@/shared/closed-index';
 import {
   clearCache,
   clearSavedPlaces,
@@ -162,6 +164,34 @@ async function render(): Promise<void> {
       if (location.hash) document.querySelector(location.hash)?.scrollIntoView({ block: 'start' });
     });
   });
+  const homeBase = await getHomeBase();
+  const clearHomeBtn = h(
+    'button',
+    { type: 'button', title: homeBase ? `Home: ${homeBase.label}` : '' },
+    homeBase ? 'Forget home base' : 'No home base set',
+  );
+  clearHomeBtn.disabled = !homeBase;
+  clearHomeBtn.addEventListener('click', async () => {
+    await clearHomeBase();
+    clearHomeBtn.disabled = true;
+    clearHomeBtn.textContent = 'No home base set';
+    flash('Home base cleared.');
+  });
+  const scans = Object.keys(await getClosedScans()).length;
+  const clearScansBtn = h(
+    'button',
+    { type: 'button' },
+    scans
+      ? `Forget closed-place scans (${scans} list${scans === 1 ? '' : 's'})`
+      : 'No closed-place scans saved',
+  );
+  clearScansBtn.disabled = !scans;
+  clearScansBtn.addEventListener('click', async () => {
+    await clearClosedScans();
+    clearScansBtn.disabled = true;
+    clearScansBtn.textContent = 'No closed-place scans saved';
+    flash('Closed-place scans cleared.');
+  });
   const clearCacheBtn = h('button', { type: 'button' }, 'Clear lookup cache');
   clearCacheBtn.addEventListener('click', async () =>
     flash(`Cleared ${await clearCache()} cached entries.`),
@@ -181,7 +211,7 @@ async function render(): Promise<void> {
       { class: 'note' },
       'Everything Maps Plus knows lives in this browser (chrome.storage.local). No analytics, no telemetry, no servers of ours.',
     ),
-    h('div', { class: 'actions' }, clearPlaces, clearCacheBtn),
+    h('div', { class: 'actions' }, clearPlaces, clearHomeBtn, clearScansBtn, clearCacheBtn),
     h(
       'div',
       { class: 'row', style: 'margin-top:12px;border-top:1px solid var(--line);padding-top:12px' },

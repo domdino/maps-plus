@@ -13,6 +13,7 @@ import {
 } from '@/shared/maps-dom';
 import { GOOGLE_ROW_CAP, parseRow, summarize, type ListRow } from './rows';
 import { scanList, type ScanResult } from './scan';
+import { saveClosedScan } from '@/shared/closed-index';
 import { notifyUi } from '@/shared/ui-events';
 
 const PILL_ID = 'maps-plus-closed-pill';
@@ -151,7 +152,21 @@ export async function runScan(): Promise<void> {
     notifyUi();
   }
   scroller.scrollTop = 0;
+  rememberScan(result);
   openPanel(result);
+}
+
+/** Keep the result so the lasso panel can badge closed places later (local storage only). */
+function rememberScan(result: ScanResult): void {
+  if (!result.rows.length) return;
+  const s = summarize(result.rows);
+  void saveClosedScan({
+    list: listName(),
+    at: Date.now(),
+    total: s.total,
+    complete: result.stoppedBy === 'end',
+    closed: [...s.permanent, ...s.temporary].map((r) => ({ name: r.name, status: r.status! })),
+  }).catch(() => undefined);
 }
 
 export function cancelScan(): void {

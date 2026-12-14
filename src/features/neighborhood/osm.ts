@@ -1,6 +1,6 @@
 /**
  * OpenStreetMap (Overpass API) queries and parsing for the Neighborhood Scorecard. Pure: no DOM,
- * no network. Ported from Dom's PNW Scout extension (same author, reused with permission) and
+ * no network. Ported from the PNW Scout extension (same author, reused with permission) and
  * typed. Queries are built from numbers only; content scripts never send raw Overpass text.
  */
 import { haversine } from '@/shared/projection';

@@ -27,6 +27,15 @@ import {
   type Viewport,
 } from '@/shared/projection';
 import type { SelectionSummary } from './export/common';
+import {
+  clearHomeBase,
+  getHomeBase,
+  onHomeBaseChanged,
+  setHomeBase,
+  type HomeBase,
+} from '@/shared/home-base';
+import { closedMatcher, getClosedScans } from '@/shared/closed-index';
+import { mapTarget } from '@/shared/map-target';
 
 const log = logger('saved-lasso');
 
@@ -35,6 +44,7 @@ let cleanups: Array<() => void> = [];
 let ctx: FeatureContext | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let highlightUrl = '';
+let home: HomeBase | null = null;
 
 function count(): number {
   return Object.keys(places).length;
@@ -158,12 +168,45 @@ function finish(shape: Shape, vp: Viewport): void {
       count(),
     );
   } else {
-    openResults(
-      { places: hits, selection, embedImages: ctx?.settings.export.embedImages ?? true },
-      onClose,
-    );
+    void getClosedScans()
+      .catch(() => ({}))
+      .then((scans) => {
+        openResults(
+          {
+            places: hits,
+            selection,
+            embedImages: ctx?.settings.export.embedImages ?? true,
+            home,
+            closed: Object.keys(scans).length ? closedMatcher(scans) : null,
+          },
+          onClose,
+        );
+      });
   }
   sync();
+}
+
+async function setHomeHere(): Promise<void> {
+  const t = mapTarget(location.href);
+  if (!t) {
+    toast('Open the map first, then drop a pin or centre the map on your home.');
+    return;
+  }
+  home = await setHomeBase({ lat: t.lat, lng: t.lng, label: t.title });
+  toast(
+    t.isPin
+      ? `Home base set to ${t.title}.`
+      : `Home base set to the map centre (${t.title}). Tip: drop a pin on your address first for a precise spot.`,
+    6000,
+  );
+  notifyUi();
+}
+
+async function clearHome(): Promise<void> {
+  await clearHomeBase();
+  home = null;
+  toast('Home base cleared.');
+  notifyUi();
 }
 
 function openSaved(): void {
@@ -188,14 +231,15 @@ export const savedLassoFeature: Feature = {
   id: 'saved-lasso',
   name: 'Saved Places Lasso',
   description:
-    'Circle or lasso an area of the map and list every saved place inside it, with export to CSV, GeoJSON, KML and a printable HTML report.',
+    'Circle or lasso an area of the map and list every saved place inside it, with distances from home and closed-place badges. Turn the list into a day route, or export it to CSV, GeoJSON, KML or a printable HTML report.',
   defaultEnabled: true,
   status() {
     const n = count();
     if (isSelecting()) return 'Drag on the map · Shift = freehand · Esc cancels';
-    return n
+    const known = n
       ? `${n.toLocaleString()} saved place${n === 1 ? '' : 's'} known`
       : 'No saved places yet: open a saved list once so Maps Plus can see it';
+    return home ? `${known} · Home: ${home.label.slice(0, 40)}` : known;
   },
   actions: [
     {
@@ -210,6 +254,23 @@ export const savedLassoFeature: Feature = {
       unavailable: () => null,
       run: openSaved,
     },
+    {
+      id: 'home',
+      label: () => {
+        const pin = mapTarget(location.href)?.isPin;
+        const where = pin ? 'this place' : 'the map centre';
+        return home ? `Move home to ${where}` : `Set home to ${where}`;
+      },
+      unavailable: () => (mapTarget(location.href) ? null : 'Open the map first'),
+      run: () => void setHomeHere(),
+    },
+    {
+      id: 'clear-home',
+      label: () => 'Clear home',
+      hidden: () => !home,
+      unavailable: () => null,
+      run: () => void clearHome(),
+    },
   ],
   async mount(c) {
     ctx = c;
@@ -219,7 +280,12 @@ export const savedLassoFeature: Feature = {
       () => window.removeEventListener('message', onWindowMessage),
       onDomChange(sync),
       onUrlChange(sync),
+      onHomeBaseChanged((hb) => {
+        home = hb;
+        notifyUi();
+      }),
     ];
+    home = await getHomeBase().catch(() => null);
     // Merge rather than overwrite: the page may have posted places while storage was loading.
     const stored = await getSavedPlaces();
     for (const [k, v] of Object.entries(places)) {

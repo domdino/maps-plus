@@ -34,7 +34,7 @@ export const closedScanFeature: Feature = {
   id: 'closed-scan',
   name: 'Closed Places Finder',
   description:
-    'Adds “Find closed places” to any open saved list (including Starred). It scrolls the list, shows every permanently or temporarily closed place, and jumps to each one so you can remove it with Google’s own Delete button.',
+    'Adds “Find closed places” to any open saved list (including Starred). It scrolls the list, shows every permanently or temporarily closed place, and jumps to each one so you can remove it with Google’s own Delete button. Places it finds are also badged in the lasso panel.',
   defaultEnabled: true,
   status: () =>
     isScanning()
