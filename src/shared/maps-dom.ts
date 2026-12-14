@@ -87,12 +87,25 @@ export function mapControlsRect(): Rect | null {
   if (!zoomIn) return null;
   const z = zoomIn.getBoundingClientRect();
   const midX = z.left + z.width / 2;
-  let top = z.top;
+  // Things stacked above zoom-in: centred buttons (map view: "Show Your Location"), plus the
+  // Street View compass, a 48 px div wider than the column with off-centre rotate buttons
+  // (checked 2026-12-09: div[jsaction*="compass.main"] at 1862,913 48×48 over zoom-in at
+  // 1871,970 in a 1920×1080 window).
+  const above: DOMRect[] = [];
   for (const b of document.querySelectorAll('button')) {
     if (b.closest('[data-maps-plus]')) continue;
     const r = b.getBoundingClientRect();
-    if (!r.width || Math.abs(r.left + r.width / 2 - midX) > 4) continue;
-    if (r.bottom <= top + 1 && top - r.bottom < 24) top = r.top; // stacked directly above
+    if (r.width && Math.abs(r.left + r.width / 2 - midX) <= 4) above.push(r);
+  }
+  for (const c of document.querySelectorAll<HTMLElement>('[jsaction*="compass.main"]')) {
+    if (!isVisible(c)) continue;
+    const r = c.getBoundingClientRect();
+    if (r.left <= midX && r.right >= midX) above.push(r);
+  }
+  above.sort((a, b) => b.bottom - a.bottom);
+  let top = z.top;
+  for (const r of above) {
+    if (r.bottom <= top + 1 && top - r.bottom < 24) top = Math.min(top, r.top); // stacked directly above
   }
   return { left: z.left, top, width: z.width, height: z.bottom - top };
 }

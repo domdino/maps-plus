@@ -17,7 +17,7 @@ export const panoDateFeature: Feature = {
   id: 'pano-date',
   name: 'Pano Date Resolver',
   description:
-    'Adds a “Resolve date” button next to Street View’s “Image capture” label that finds the capture time to within about 2 seconds.',
+    'Adds a “Resolve date” button next to Street View’s “Image capture” label that finds the capture time to within about 2 seconds. Works on the newest imagery at a spot.',
   defaultEnabled: true,
   status: () => panoStatus() ?? 'Open Street View to date an image',
   actions: [

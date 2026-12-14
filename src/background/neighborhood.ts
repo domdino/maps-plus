@@ -39,8 +39,13 @@ const memo = new Map<string, { t: number; v: OsmItem[] }>();
 const MEMO_TTL = 60 * 60 * 1000;
 const MEMO_MAX = 30;
 let preferred = 0;
-/** Circuit breaker: after every server fails, fail fast for a minute instead of piling on. */
-let downUntil = 0;
+/**
+ * Circuit breaker, per server: after a failure, skip that server for a minute. Queries from
+ * several Maps tabs interleave, so a single "all down" flag let each tab wait out the same timeout.
+ */
+const DOWN_MS = 60_000;
+const downUntil = new Map<string, number>();
+class ServerDown extends Error {}
 const BUSY = 'OpenStreetMap’s free servers are overloaded right now. Try again in a few minutes.';
 
 export async function hasAccess(): Promise<boolean> {
@@ -78,7 +83,8 @@ async function overpassUncached(query: string): Promise<OsmItem[]> {
       const json = await overpassLimiter.schedule(async () => {
         // Checked once we have the slot: a query that queued behind a failing one must not
         // retry the same dead servers.
-        if (Date.now() < downUntil) throw new Error(BUSY);
+        if (Date.now() < (downUntil.get(url) ?? 0))
+          throw new ServerDown('skipped, failed recently');
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 30_000);
         try {
@@ -99,22 +105,27 @@ async function overpassUncached(query: string): Promise<OsmItem[]> {
           } catch {
             throw new Error('not JSON (server error page)');
           }
+        } catch (e) {
+          // Mark it before the slot is released, or the next queued query starts on this same
+          // server first. 429/5xx get their one retry, so those are marked below instead.
+          if (!(e instanceof RetryableError)) downUntil.set(url, Date.now() + DOWN_MS);
+          throw e;
         } finally {
           clearTimeout(timer);
         }
       });
       const items = parseOverpass(json);
       preferred = idx;
+      downUntil.delete(url);
       memo.set(query, { t: Date.now(), v: items });
       if (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value!);
       return items;
     } catch (e) {
-      if (e instanceof Error && e.message === BUSY) throw e;
+      if (!(e instanceof ServerDown)) downUntil.set(url, Date.now() + DOWN_MS);
       failures.push(`${new URL(url).hostname}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   log.debug('overpass failed', failures);
-  downUntil = Date.now() + 60_000;
   throw new Error(BUSY);
 }
 

@@ -1,7 +1,7 @@
 /**
  * Live check against Google's real SingleImageSearch RPC. Skipped unless LIVE=1:
  *   LIVE=1 npx vitest run tests/live
- * Makes ~26 requests, spaced like the extension does. Never run in CI.
+ * Makes ~28 requests, spaced like the extension does. Never run in CI.
  */
 import { describe, expect, it } from 'vitest';
 import {

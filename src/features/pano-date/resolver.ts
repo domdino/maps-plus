@@ -131,7 +131,18 @@ export async function resolvePanoDate(
 
   // The date filter only matches the newest imagery at a spot: don't spend 22 requests on a
   // pano that can't match.
-  const newer = newerCapture(first.year, first.month, first.otherDates);
+  let newer = newerCapture(first.year, first.month, first.otherDates);
+  let lookups = 1;
+  if (!newer && loc.panoId) {
+    // That list can leave newer captures out (seen 2026-12-13), so also ask what Google shows at
+    // this exact spot now: the pano itself when it's live, the newer one when it isn't.
+    check();
+    const live = await search({ lat, lng });
+    lookups++;
+    if (live.ok && live.panoId !== loc.panoId && live.year && live.month) {
+      newer = newerCapture(first.year, first.month, [{ year: live.year, month: live.month }]);
+    }
+  }
   if (newer) {
     throw new PanoDateError(
       `This is older imagery (${ym(first.year, first.month)}). Google has newer imagery here ` +
@@ -192,6 +203,6 @@ export async function resolvePanoDate(
     accuracy: (max - min) / 2,
     year: first.year,
     month: first.month,
-    steps: step + 1,
+    steps: step + lookups,
   };
 }

@@ -207,7 +207,12 @@ test('neighborhood scorecard: layers over Sellwood, then a scorecard for an addr
 
   // Layers: wait for OpenStreetMap data, then for markers and the heatmap.
   const layers = page.locator('#maps-plus-nbhd-layers');
-  await expect(layers.locator('button.m').first()).toBeVisible({ timeout: 60_000 });
+  // The free servers have outages (all three on 2026-12-09 and 2026-12-13): say so and skip.
+  const overloaded = box(page).getByText(/servers are overloaded/);
+  await expect(layers.locator('button.m').first().or(overloaded).first()).toBeVisible({
+    timeout: 100_000,
+  });
+  test.skip(await overloaded.isVisible(), 'OpenStreetMap servers are down');
   await expect(layers.locator('canvas')).toHaveCount(1, { timeout: 60_000 });
   await expect(box(page).locator('[data-feature="neighborhood"] .status')).toContainText(
     'Walk score',
@@ -233,4 +238,122 @@ test('neighborhood scorecard: layers over Sellwood, then a scorecard for an addr
   await expect(card).toContainText("Trader Joe's");
   await page.waitForTimeout(400);
   await page.screenshot({ path: 'test-results/neighborhood-card.png' });
+});
+
+test('control box: sits above the Street View compass, not on it', async () => {
+  const page = await open(NEW_PANO);
+  await expect(fab(page)).toBeVisible({ timeout: 30_000 });
+  // Headless loads sometimes get "No Street View imagery available here." from Google (seen
+  // 2026-12-09, about 1 in 3 runs): then there's no compass to check against.
+  const compass = page.locator('[jsaction*="compass.main"]').first();
+  const noImagery = page.getByText('No Street View imagery available here.').first();
+  await expect(compass.or(noImagery).first()).toBeVisible({ timeout: 30_000 });
+  test.skip(await noImagery.isVisible(), 'Google returned no Street View imagery this run');
+  await page.waitForTimeout(1000); // the box re-places itself on the next layout pass
+  const c = (await compass.boundingBox())!;
+  const f = (await fab(page).boundingBox())!;
+  expect(f.y + f.height).toBeLessThanOrEqual(c.y - 4);
+  await page.screenshot({ path: 'test-results/control-box-street-view.png' });
+});
+
+test('day plan: home distance, closed badges, and a day route from a selection', async () => {
+  const page = await open('https://www.google.com/maps/@48.8583701,2.2944813,16z?hl=en');
+  await expect(fab(page)).toBeVisible({ timeout: 30_000 });
+
+  // A saved Closed Places Finder scan of the "Paris" list that found Trocadéro closed.
+  let [sw] = ctx.serviceWorkers();
+  if (!sw) sw = await ctx.waitForEvent('serviceworker');
+  type Local = {
+    chrome: {
+      storage: { local: { set(x: object): Promise<void>; remove(k: string[]): Promise<void> } };
+    };
+  };
+  await sw.evaluate(() =>
+    (globalThis as unknown as Local).chrome.storage.local.set({
+      closedScans: {
+        Paris: {
+          list: 'Paris',
+          at: Date.now() - 3 * 86_400_000,
+          total: 5,
+          complete: true,
+          closed: [{ name: 'Trocadéro', status: 'permanent' }],
+        },
+      },
+    }),
+  );
+
+  await page.evaluate(() => {
+    const p = (name: string, lat: number, lng: number) => ({ name, lat, lng, lists: ['Paris'] });
+    window.postMessage(
+      {
+        channel: 'maps-plus:bridge:v1:7c1e2b',
+        kind: 'saved-places',
+        endpoint: '/maps/preview/entitylist/getlist',
+        places: [
+          p('Eiffel Tower', 48.8583701, 2.2944813),
+          p('Trocadéro', 48.8616, 2.2893),
+          p('Pont d’Iéna', 48.86, 2.2925),
+          p('Champ de Mars', 48.8556, 2.2986),
+          p('Louvre (outside)', 48.8606, 2.3376),
+        ],
+      },
+      location.origin,
+    );
+  });
+  await page.waitForTimeout(800);
+
+  // Home base = the map centre (the Eiffel Tower).
+  await openBox(page);
+  await box(page).getByRole('button', { name: 'Set home to the map centre' }).click();
+  await openBox(page);
+  await expect(box(page).locator('[data-feature="saved-lasso"] .status')).toContainText('Home:');
+  await expect(box(page).getByRole('button', { name: 'Clear home' })).toBeVisible();
+
+  await box(page).getByRole('button', { name: 'Select an area' }).click();
+  await expect(page.locator('#maps-plus-lasso-overlay canvas')).toBeVisible();
+  await page.mouse.move(960, 540);
+  await page.mouse.down();
+  await page.mouse.move(1110, 540, { steps: 5 });
+  await page.mouse.move(1360, 540, { steps: 5 });
+  await page.mouse.up();
+
+  const panel = page.locator('#maps-plus-lasso-panel');
+  await expect(panel.locator('h2')).toHaveText('4 saved places', { timeout: 10_000 });
+  await expect(panel.locator('li .home').first()).toContainText('from home');
+  await expect(panel.locator('li.closed .badge.permanent')).toHaveText('Permanently closed');
+  await expect(panel.locator('li.closed .name')).toHaveText('Trocadéro');
+
+  // Sort by distance from home: the Eiffel Tower is home, so it comes first.
+  await panel.getByRole('combobox', { name: 'Sort by' }).selectOption('home');
+  await expect(panel.locator('li .name').first()).toHaveText('Eiffel Tower');
+
+  await panel.getByText(/Hide closed/).click();
+  await expect(panel.locator('h2')).toHaveText('3 saved places');
+
+  await panel.getByRole('button', { name: 'Day route…' }).click();
+  const link = panel.locator('.route a').first();
+  await expect(link).toHaveText('Open route in Google Maps (5 stops)'); // home + 3 + home
+  const before = new URL((await link.getAttribute('href'))!);
+  expect(before.origin + before.pathname).toBe('https://www.google.com/maps/dir/');
+  expect(before.searchParams.get('api')).toBe('1');
+  expect(before.searchParams.get('waypoints')!.split('|')).toHaveLength(3);
+
+  // Reorder with the keyboard-friendly arrows: the first stop moves down one place.
+  const first = await panel.locator('li .name').first().textContent();
+  await panel.getByRole('button', { name: `Move ${first} down` }).click();
+  await expect(panel.locator('li .name').nth(1)).toHaveText(first!);
+  await expect(link).not.toHaveAttribute('href', before.toString());
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'test-results/day-plan.png' });
+
+  const download = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Checklist (HTML)' }).click();
+  expect((await download).suggestedFilename()).toMatch(
+    /^maps-plus-route-paris-\d{4}-\d{2}-\d{2}\.html$/,
+  );
+
+  await page.keyboard.press('Escape');
+  await sw.evaluate(() =>
+    (globalThis as unknown as Local).chrome.storage.local.remove(['closedScans', 'homeBase']),
+  );
 });

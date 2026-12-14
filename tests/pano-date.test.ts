@@ -81,6 +81,7 @@ describe('parseSingleImageSearchResponse', () => {
 });
 
 describe('resolvePanoDate', () => {
+  const LIVE = 'ywskIOsAFskiKHt5fwIUWA';
   /** Fake server: one pano captured at `truth` (Unix s), in 2024-08. */
   function fakeSearch(truth: number) {
     const calls: SearchParams[] = [];
@@ -88,14 +89,16 @@ describe('resolvePanoDate', () => {
       calls.push(p);
       if (p.panoId)
         return { ok: true, statusCode: 0, year: 2024, month: 8, lat: 40.758, lng: -73.985 };
-      const a = p.photoAge!;
+      // Unfiltered location lookup: this pano is the live one here.
+      if (!p.photoAge) return { ok: true, statusCode: 0, panoId: LIVE, year: 2024, month: 8 };
+      const a = p.photoAge;
       const hit = truth >= a.startSeconds && truth <= a.endSeconds;
       return hit ? { ok: true, statusCode: 0 } : { ok: false, statusCode: 5 };
     };
     return { fn, calls };
   }
 
-  it('finds the capture time within ±2 s in ~23 requests', async () => {
+  it('finds the capture time within ±2 s in ~24 requests', async () => {
     const truth = Date.UTC(2024, 7, 17, 14, 3, 27) / 1000;
     const { fn, calls } = fakeSearch(truth);
     const progress: number[] = [];
@@ -109,8 +112,9 @@ describe('resolvePanoDate', () => {
     expect(Math.abs(r.timestamp - truth)).toBeLessThanOrEqual(2);
     expect(r.accuracy).toBeLessThanOrEqual(1);
     expect(calls.length).toBeGreaterThanOrEqual(20);
-    expect(calls.length).toBeLessThanOrEqual(23);
-    expect(progress.at(-1)).toBe(calls.length - 1);
+    expect(calls.length).toBeLessThanOrEqual(24);
+    expect(progress.at(-1)).toBe(calls.length - 2); // the two lookups aren't counted
+    expect(r.steps).toBe(calls.length);
   });
 
   it('handles captures at the very edges of the month', async () => {
@@ -150,8 +154,30 @@ describe('resolvePanoDate', () => {
       return { ok: true, statusCode: 0, year: 2024, month: 8 };
     }).catch((e: unknown) => e);
     expect((err as PanoDateError).code).toBe('filter-ignored');
-    expect(calls).toHaveLength(2); // month lookup + control, no bisection
-    expect(calls[1]!.photoAge).toEqual(CONTROL_WINDOW);
+    expect(calls).toHaveLength(3); // month lookup + live check + control, no bisection
+    expect(calls[2]!.photoAge).toEqual(CONTROL_WINDOW);
+  });
+
+  it('spots older imagery when Google leaves the newer capture out of the list', async () => {
+    // Seen live 2026-12-13: the 2024-08 pano listed only 2022-08, 2014-06 and 2011-08, while a
+    // plain location lookup returned the 2026-04 pano.
+    const calls: SearchParams[] = [];
+    const err = await resolvePanoDate({ lat: 40.758, lng: -73.9855, panoId: LIVE }, async (p) => {
+      calls.push(p);
+      return p.panoId
+        ? {
+            ok: true,
+            statusCode: 0,
+            panoId: LIVE,
+            year: 2024,
+            month: 8,
+            otherDates: [{ year: 2022, month: 8 }],
+          }
+        : { ok: true, statusCode: 0, panoId: 'newer', year: 2026, month: 4 };
+    }).catch((e: unknown) => e);
+    expect((err as PanoDateError).code).toBe('historical');
+    expect((err as PanoDateError).message).toContain('2026-04');
+    expect(calls).toHaveLength(2);
   });
 
   it('never returns a window edge as the answer', async () => {

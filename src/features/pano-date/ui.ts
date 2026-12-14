@@ -70,7 +70,7 @@ function label(): { text: string; title: string } {
     case 'idle':
       return {
         text: 'Resolve date',
-        title: 'Find the exact capture time (≈23 requests).\n\n' + LIMITS,
+        title: 'Find the exact capture time (≈24 requests).\n\n' + LIMITS,
       };
     case 'running':
       return { text: `Resolving… ${state.step}/${state.total || '?'}`, title: LIMITS };
