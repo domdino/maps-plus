@@ -1,7 +1,7 @@
 {
   "name": "maps-plus",
   "version": "0.1.0",
-  "description": "Maps Plus \u2014 power-user features for Google Maps on the web. Not affiliated with Google.",
+  "description": "Chrome extension for Google Maps: lasso and export saved places, plan day routes, find closed places, date Street View images, and score a neighborhood. Not affiliated with Google.",
   "private": true,
   "type": "module",
   "license": "MIT",

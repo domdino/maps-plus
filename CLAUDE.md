@@ -35,7 +35,7 @@ npm run zip          # packaged zip for the Chrome Web Store
 npm run test         # vitest (unit; live tests are skipped unless LIVE=1)
 npm run lint
 npm run typecheck
-LIVE=1 npx vitest run tests/live   # resolver against Google's real RPC (~26 requests)
+LIVE=1 npx vitest run tests/live   # resolver against Google's real RPC (~28 requests)
 npm run e2e          # builds .output-e2e (scorecard hosts pre-granted) + Playwright on live Maps; PW_CHROMIUM_PATH optional
 ```
 
@@ -63,13 +63,13 @@ src/
       index.ts                 # Feature wiring
     saved-lasso/
       data-source.ts           # parses intercepted list data + Takeout imports
-      projection.ts            # Web Mercator lat/lng <-> screen pixel
-      geometry.ts              # point-in-circle, point-in-polygon, RDP simplify, haversine
+      geometry.ts              # point-in-circle, point-in-polygon, RDP simplify (haversine re-exported)
       overlay.ts               # drawing canvas + highlight rings (started from the control box)
       enrich.ts                # details lookup via background (Places API if user key)
-      panel.ts                 # results list UI + export actions
-      index.ts                 # Feature wiring
-      export/                  # common.ts, csv.ts, geojson.ts, kml.ts, html-report.ts
+      panel.ts                 # results list UI: sort/filter, home distance, closed badges, order, day route, exports
+      route.ts                 # Google Maps directions links for a day route (no requests)
+      index.ts                 # Feature wiring (+ home base actions)
+      export/                  # common.ts, csv.ts, geojson.ts, kml.ts, html-report.ts, route-checklist.ts
     neighborhood/              # Neighborhood Scorecard (opt-in, OSM + county GIS; ported from PNW Scout)
       osm.ts                   # Overpass queries (built from numbers), parsing, chain/strip-mall filters
       walk.ts                  # walk-score model + colours
@@ -104,6 +104,9 @@ src/
     csv.ts                     # formula-safe CSV cells + BOM/CRLF writer (shared by exports)
     projection.ts              # Web Mercator lat/lng <-> screen pixel, haversine (shared by lasso + scorecard)
     units.ts                   # ft/mi in the US, m/km elsewhere
+    map-target.ts              # dropped pin or map centre from the URL (scorecard, home base)
+    home-base.ts               # the user's home point (chrome.storage.local)
+    closed-index.ts            # saved Closed Places Finder results + strict name/list matcher
     log.ts                     # [maps-plus:<feature>] debug logging, off by default
 tests/
   fixtures/                    # captured RPC responses, synthetic list payloads
@@ -141,6 +144,7 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - **Projection:** verified at zoom 16. Selection rings land on the Eiffel Tower and the Trocadéro. Zooms 3, 10, and 18 still need the manual check from the checklist.
 - **Map controls:** zoom buttons have `aria-label="Zoom in"/"Zoom out"` and `jsaction` containing `zoom.onZoomInClick` (hidden minimap duplicates also exist). "Show Your Location" sits directly above them. The control box stacks 8 px above that column. Rechecked 2026-12-09 at 1920×1080: the column is 29 px wide at x 1871 (my-location y 938, zoom-in 970, zoom-out 998), white, 8 px radius, shadow `0 1px 2px rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15)`.
 - **Street View pegman:** `button[aria-label="Browse Street View images"]`, `jsaction` contains `runway.pegman`, 30×30 at the left of a white 8 px-radius "Show imagery" strip along the bottom-right. The collapsed control box copies its size.
+- **Street View compass (checked 2026-12-09):** in Street View a 48×48 compass, `div[jsaction*="compass.main"]` with "Rotate the view counterclockwise/clockwise" buttons and a "Reset the view" needle, sits 9 px above zoom-in (1862,913 over zoom-in at 1871,970). It isn't a centred button, so `mapControlsRect()` adds it explicitly; the box sits above it. (Before this fix the box was drawn over the compass.)
 - **Nav rail "Saved":** visible text "Saved", no `aria-label` (2026-12-09 in Chrome it exposes the accessible name "Saved"; the text matcher covers both).
 - **Globe view:** zoomed-out list views (e.g. opening Favorites at `3z`/`4z`) render as a 3D globe with no tilt in the URL, so flat Mercator maths is wrong there. The lasso only refuses zoom < 2 today. **Open item:** detect Globe and refuse it.
 - **`role="main"`:** absent on a bare map view. It only appears when a side panel is open.
@@ -175,8 +179,8 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
    - Plain Unix seconds. Milliseconds get `[3, "generic", "seconds=…; GRASS returned error…"]`.
    - It only matches the **newest (live) imagery** at a spot. Older captures never match any window, even a whole-month window by location.
    - It is **ignored** when an `imageKey` (field 5) is also set: a 2010 window with the pano ID still returns the pano. So date-filtered searches are by location only.
-3. **Guards (added 2026-12-09):** if `metadata[5][0][8]` lists a capture newer than the pano's own month, stop with a `historical` error ("older imagery") before any filtered request. Then send one negative-control search with a window before Street View existed (2000–2005); if it finds imagery, stop with `filter-ignored`.
-4. Binary-search from 2 days before the start of the month to 2 days after its end (UTC). Search by location (the pano's own coordinates from step 2) without the pano ID, with `photoAge` set to the lower half. If imagery is found, keep that half. Otherwise keep the other half. Stop when the range is 2 seconds or less (21 halvings; 23 requests in total with the month lookup and the control). Progress shows on the button ("Resolving… 12/22").
+3. **Guards (added 2026-12-09):** if `metadata[5][0][8]` lists a capture newer than the pano's own month, stop with a `historical` error ("older imagery") before any filtered request. That list **can leave newer captures out** (seen 2026-12-13: the 2024-08 Times Square pano listed only 2022-08, 2014-06 and 2011-08), so when it shows nothing newer, make one plain search at the pano's coordinates; a different pano with a later month also means `historical`. Then send one negative-control search with a window before Street View existed (2000–2005); if it finds imagery, stop with `filter-ignored`.
+4. Binary-search from 2 days before the start of the month to 2 days after its end (UTC). Search by location (the pano's own coordinates from step 2) without the pano ID, with `photoAge` set to the lower half. If imagery is found, keep that half. Otherwise keep the other half. Stop when the range is 2 seconds or less (21 halvings; 24 requests in total with the month lookup, the live check and the control). Progress shows on the button ("Resolving… 12/22").
 5. A real answer can't sit on the edge of a window padded by 2 days. If the search never hit (answer = window end) it stops with `no-match`; if it never missed (answer = window start), with `filter-ignored`. Never return an edge as a confident time.
 
 **UI:** a small pill-shaped button right after the "Image capture" label. Errors show a short label on the pill and the full reason in its tooltip. If that label isn't found, a floating button appears in the bottom-left. On success it shows the time in the user's local time zone, with a tooltip containing UTC, "±N s", and the photo location's local time from the bundled offline `tz-lookup` (CC0). Clicking the result copies it. Results for a specific pano ID are cached for 30 days.
@@ -193,6 +197,11 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 2. That collapses the box and turns on selection mode: a transparent canvas covers the map area, minus the side panel when one is open. Dragging draws a **circle** (center + radius) by default. Holding Shift, or choosing the mode toggle, switches to a **freehand lasso**. Esc cancels.
 3. The selected saved places get highlight rings. A side panel lists each place with a thumbnail, name, category/type, address, which saved list(s) it's in, the distance from the circle's centre, and the user's note if there is one. Users can remove individual rows, sort by distance/name/list, and filter by list.
 4. Export buttons: **CSV**, **GeoJSON**, **KML**, **HTML report** (self-contained, CSP `default-src 'none'`, images embedded as data URLs, print-friendly). DOCX is not built.
+5. **Day plan additions (built 2026-12-09):**
+   - **Home base** (`shared/home-base.ts`, storage key `homeBase`): set from the box with the dropped pin or map centre (`shared/map-target.ts`, shared with the scorecard). Rows show "x from home"; sort option "From home". Cleared from the box or options.
+   - **Closed badges** (`shared/closed-index.ts`, key `closedScans`): every Closed Places Finder scan saves `{list, at, total, complete, closed[{name,status}]}` (max 50 lists). The panel badges a place only when its normalised name matches **and** one of its lists is the scanned list; list rows have no readable ID, so this is the strictest key available without a request. "Hide closed" filters them.
+   - **Day route** (`saved-lasso/route.ts`, `export/route-checklist.ts`): "Your order" sort with drag-and-drop and ↑/↓ buttons; links follow the Maps URLs spec (checked 2026-12-09): `maps/dir/?api=1`, ≤ 9 waypoints (11 stops) per link, ≤ 2,048 chars, `|` separators. Coordinates are used unless **every** stop has a place ID (then names + `*_place_id`, which must pair one-to-one). Longer routes chain (`routeLinks`). Modes: driving, walking, cycling; transit is left out because it ignores waypoints. Checklist HTML (CSP `default-src 'none'`, escaped) and CSV (formula-safe). No requests.
+   - **Not built** from that list: "newest review N months ago", "open at this time", kid-friendly badges and review search. Google's list data doesn't carry reviews, hours or amenities, so they'd need per-place lookups (only with the user's own Places API key).
 
 **Getting saved-place data (in this order):**
 
@@ -243,10 +252,10 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 
 ## Feature 4 — Neighborhood Scorecard (opt-in)
 
-**Goal:** fold Dom's PNW Scout extension into Maps Plus, plus a per-address card. Off by default.
+**Goal:** fold PNW Scout (an earlier extension by the same author) into Maps Plus, plus a per-address card. Off by default.
 
 - **Data:** OpenStreetMap through the public Overpass servers, failing over overpass-api.de → overpass.private.coffee → overpass.kumi.systems (PNW Scout's maps.mail.ru mirror is left out on purpose), plus county GIS for catchments. All of them are `optional_host_permissions`, requested from the options page (`#neighborhood`) because Chrome only shows the prompt for a click in an extension page. The control box shows **Allow map data…** until it's granted, and re-checks when the tab regains focus. E2E builds (`MP_E2E=1`) grant the hosts up front because Playwright can't click the prompt.
-- **Politeness:** Overpass gets 1 request at a time, at least 1 s apart, with one backoff retry, a 30 s timeout and a 1 h in-memory cache. County GIS gets 2 at a time and results are cached 7 days. Area queries are capped at about 30 × 30 km (`validBbox`), and the layers only load at zoom ≥ 13. Queries are built in the background from numbers; content scripts never send query text.
+- **Politeness:** Overpass gets 1 request at a time, at least 1 s apart, with one backoff retry, a 30 s timeout and a 1 h in-memory cache. A server that fails is skipped for 60 s (marked **inside** the limiter slot, so queries queued from other tabs don't start on it first). County GIS gets 2 at a time and results are cached 7 days. Area queries are capped at about 30 × 30 km (`validBbox`), and the layers only load at zoom ≥ 13. Queries are built in the background from numbers; content scripts never send query text.
 - **Map layers:** a walk-score heatmap (28 px cells, `walk.ts`), plus clustered markers for coffee, breweries, schools, playgrounds and Trader Joe's in our own shadow host. Markers take clicks and the rest passes through. The overlay hides on pointer-down over the map and redraws once the URL is stable. A view key avoids redrawing on unrelated DOM churn. Layer on/off is in `UiState.nbhdLayers`, not Settings, so toggling doesn't remount every feature.
 - **Score this address:** the pin from the URL (`!3d…!4d…`), else the map centre. One request each for places (2.2 km), walk items, roads (400 m, with geometry) and Trader Joe's (40 km when none is near), plus the county catchment. Parts that fail are listed and the rest still shows. Attribution "© OpenStreetMap contributors" is in the footer (ODbL requires it).
 - **Catchments (checked 2026-12-09, point queries, no key):**
@@ -255,7 +264,7 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
   - **Not covered:** Clackamas (shapefile downloads only, under a licence agreement; not reviewed), and Washington County / Beaverton (the statewide Oregon layer is 2015, too old).
 - **Busy roads:** distance to the nearest segment of motorway/trunk/primary/secondary/rail ways. A high-concern band (150/100/50/30/100 m) and a listing band (400/300/150/80/300 m) are rules of thumb, not a standard.
 - **Not ported from PNW Scout (yet):** "hide this spot", "show faded", the alignment nudger, the off-screen Trader Joe's arrow, and satellite-view support.
-- **2026-12-09 status:** unit tests pass on real county responses. The live e2e (`neighborhood scorecard…`) couldn't complete because all three Overpass servers were failing at the time (overpass-api.de "at capacity", both mirrors returning `runtime error: open64 … osm3s_osm_base`).
+- **Status (2026-12-13): the map layers and OSM parts of the card have never run against live data**; the Overpass servers were still down. The e2e test skips itself when the box says they're overloaded, so check that it passed rather than skipped. **2026-12-09:** unit tests pass on real county responses. The live e2e (`neighborhood scorecard…`) couldn't complete because all three Overpass servers were failing at the time (overpass-api.de "at capacity", both mirrors returning `runtime error: open64 … osm3s_osm_base`).
 
 ## Testing checklist (manual, before each release)
 
@@ -268,7 +277,8 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - [ ] 0, 1, and 300+ selected places. The panel stays responsive. The request queue respects rate limits.
 - [ ] All export formats open correctly (Excel/Numbers, geojson.io, Google Earth/My Maps, browser print to PDF).
 - [ ] Turning each feature off in the options page **or the control box** fully removes its UI without a reload.
-- [ ] Control box: pegman-sized and aligned above the zoom column (e2e checks 1920×1080), in Street View (falls back to bottom-right), with the side panel open, in dark mode, and after a window resize.
+- [ ] Control box: pegman-sized and aligned above the zoom column (e2e checks 1920×1080), in Street View (above the compass; e2e checks it when Google serves imagery to the headless browser), with the side panel open, in dark mode, and after a window resize.
+- [ ] Day plan: set/move/clear home (pin and map centre); "from home" distances and sort; scan a list with Find closed places, then lasso the same area and check badges and Hide closed; build a 12+ stop route and confirm both parts open in Google Maps with the stops in order; start/end at home; HTML checklist prints cleanly.
 - [ ] Neighborhood Scorecard: the allow flow from a fresh install (box → Allow map data… → options → Chrome prompt → back to Maps). Layers at z13–17 in Sellwood, with the side panel open and closed. Score a pinned address in Portland, Vancouver WA and Beaverton (shows "no attendance-area data"). Overpass down shows the overloaded message. Removing access from options hides the layers.
 - [ ] Dark mode and non-English Maps UI don't break anything (fallbacks are shown).
 

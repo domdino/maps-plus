@@ -19,7 +19,8 @@ export default defineConfig({
     name: 'Maps Plus — for Google Maps',
     short_name: 'Maps Plus',
     description:
-      'Power-user features for Google Maps: lasso your saved places, find closed ones, date Street View images, and score a neighborhood. Not affiliated with Google.',
+      // Chrome's limit is 132 characters.
+      'Extras for Google Maps: lasso saved places, plan day routes, find closed spots, date Street View photos. Not affiliated with Google.',
     // Every permission is explained in README.md#permissions.
     permissions: ['storage'],
     host_permissions: [
