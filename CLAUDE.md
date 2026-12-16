@@ -277,6 +277,9 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 
 - **How:** the map is one painted canvas, so there are no line elements to style. `bike-paths/filter.ts` builds an SVG filter that picks lines out by color, and `index.ts` sets it as the CSS `filter` on the map canvases (`mapCanvases()`). No requests, no page-script hooks, no pixel reads. The filter's SVG lives in the page, not a shadow root, because the canvases have to reference it.
 - **Colors (measured 2026-12-16, road map):** trails `0,75,0` (`0,76,0` in software rendering), and a grey-green hairline around `135,147,135` zoomed out; lanes and bicycle-friendly roads `0,135,0`; park labels `18,135,95`, which must not match. The masks are unit-tested against these, so if Google changes its palette, re-measure and update `tests/bike-paths.test.ts` first.
+- **Wide-colour screens:** Chrome runs CSS filters in the monitor's color space, so on a P3 screen lane green arrives as `58,133,36`. When `(color-gamut: p3)` matches, the filter's first step converts back to sRGB; it's rebuilt when the window moves to another kind of screen. Monitor profiles are only near P3, so keep slack in the masks (the tests include one such monitor). Headless Chrome is sRGB: test with `--force-color-profile=display-p3-d65` as well.
+- **Test signed in:** saved places add green labels, green flags and yellow stars that a signed-out map never shows.
+- **Google's mislabels can't be fixed here:** some painted lanes are filed as trails (SE Bybee Blvd, 14th to 17th, in Portland) and are drawn exactly like real ones. A white casing or road-color test doesn't separate them (tried 2026-12-16).
 - **Not on satellite:** trails and bicycle-friendly roads are both `0,238,0` there, so color can't separate them. The status line says so.
 - **When:** only while the URL has the bicycling layer (`!5m…!1e3`, `isBikeLayerOn`) and a `z` zoom, and not in Street View. The two on/off chips are in `UiState.bikeStyle`.
 - **Cost:** panning stayed at 60 fps at 3840×2160 on an M5 Max; not measured on slower machines.
@@ -294,7 +297,7 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - [ ] Turning each feature off in the options page **or the control box** fully removes its UI without a reload.
 - [ ] Control box: pegman-sized and aligned above the zoom column (e2e checks 1920×1080), in Street View (above the compass; e2e checks it when Google serves imagery to the headless browser), with the side panel open, in dark mode, and after a window resize.
 - [ ] Day plan: set/move/clear home (pin and map centre); "from home" distances and sort; scan a list with Find closed places, then lasso the same area and check badges and Hide closed; build a 12+ stop route and confirm both parts open in Google Maps with the stops in order; start/end at home; HTML checklist prints cleanly.
-- [ ] Bike Paths: z12, 15 and 17 over Portland, alone and with bike directions; each chip alone; satellite and Street View stay untouched; no stray color on pins or labels.
+- [ ] Bike Paths: signed in, on an sRGB and a wide-colour screen, z12, 15 and 17 over Portland, alone and with bike directions; each chip alone; satellite and Street View stay untouched; no stray color on pins or labels.
 - [ ] Neighborhood Scorecard: the allow flow from a fresh install (box → Allow map data… → options → Chrome prompt → back to Maps). Layers at z13–17 in Sellwood, with the side panel open and closed. Score a pinned address in Portland, Vancouver WA and Beaverton (shows "no attendance-area data"). Overpass down shows the overloaded message. Removing access from options hides the layers.
 - [ ] Dark mode and non-English Maps UI don't break anything (fallbacks are shown).
 

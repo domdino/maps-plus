@@ -15,6 +15,8 @@ let mounted = false;
 let cleanups: Array<() => void> = [];
 let style: BikeStyle = { ...DEFAULT_BIKE_STYLE };
 let builtFor = '';
+/** Matches while the window is on a wide-colour screen; changes when it's dragged to another. */
+const wideColor = window.matchMedia('(color-gamut: p3)');
 const styled = new Set<HTMLCanvasElement>();
 
 /** Why the bike layer can't be restyled right now, or null when it can. */
@@ -41,12 +43,16 @@ function sync(): void {
     clear();
     return;
   }
-  const key = JSON.stringify(style);
+  const key = JSON.stringify([style, wideColor.matches]);
   if (builtFor !== key || !document.getElementById(HOST)) {
     removeHost(HOST);
     // In the page itself, not a shadow root: the canvases must be able to reference the filter.
     document.body.append(
-      h('div', { id: HOST, 'data-maps-plus': true }, buildFilter(FILTER_ID, style)),
+      h(
+        'div',
+        { id: HOST, 'data-maps-plus': true },
+        buildFilter(FILTER_ID, style, wideColor.matches),
+      ),
     );
     builtFor = key;
   }
@@ -90,7 +96,9 @@ export const bikePathsFeature: Feature = {
   async mount() {
     if (mounted) return;
     mounted = true;
+    wideColor.addEventListener('change', sync);
     cleanups = [
+      () => wideColor.removeEventListener('change', sync),
       onUrlChange(() => {
         sync();
         notifyUi();

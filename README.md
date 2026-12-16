@@ -64,7 +64,7 @@ Google's Bicycling layer draws a quiet riverside path and a painted lane on a bu
 
 - **Bold trails:** off-street paths turn thick and bright green.
 - **Minimize sharrows:** dedicated lanes and "bicycle friendly" roads turn a faded orange. Each half has its own button.
-- It follows Google's own categories, so a path beside a road that Google calls a trail shows as a trail.
+- It follows Google's own categories. Where Google files a painted lane as a trail, it shows as a trail.
 - Map and terrain views only. On satellite, Google draws trails and sharrows in the same color, so Maps Plus leaves it alone.
 - Nothing is downloaded or sent: it only recolors what's already on your screen.
 

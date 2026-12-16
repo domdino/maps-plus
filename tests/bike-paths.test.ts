@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { LANE_MASK, TRAIL_MASKS, maskAlpha } from '@/features/bike-paths/filter';
+import {
+  LANE_MASKS,
+  TRAIL_MASKS,
+  maskAlpha,
+  p3ToSrgb,
+  type Rgb,
+} from '@/features/bike-paths/filter';
 
-type Rgb = [number, number, number];
-const isLane = (c: Rgb) => maskAlpha(LANE_MASK, c) > 0.5;
+const isLane = (c: Rgb) => LANE_MASKS.every((m) => maskAlpha(m, c) > 0.5);
 const isTrail = (c: Rgb) => TRAIL_MASKS.every((m) => maskAlpha(m, c) > 0.7);
 
 // Colours read from live Maps, 2026-12-16.
@@ -37,6 +42,9 @@ const others: Record<string, Rgb> = {
   'street label': [70, 85, 105],
   black: [0, 0, 0],
   white: [255, 255, 255],
+  'saved place label': [24, 128, 56],
+  'star pin': [251, 188, 4],
+  'restaurant pin': [255, 129, 38],
 };
 
 describe('bike path colour masks', () => {
@@ -53,5 +61,54 @@ describe('bike path colour masks', () => {
       expect(isTrail(c), name).toBe(false);
       expect(isLane(c), name).toBe(false);
     }
+  });
+});
+
+// The same colours as they reach the filter on wide-colour screens: exact Display P3, and a
+// desktop monitor whose profile is only close to P3.
+describe('bike path colour masks on wide-colour screens', () => {
+  const screens: Record<string, { trails: Rgb[]; lanes: Rgb[]; others: Rgb[] }> = {
+    'Display P3': {
+      trails: [
+        [29, 74, 16],
+        [137, 147, 136],
+        [132, 145, 132],
+      ],
+      lanes: [[58, 133, 36]],
+      // lane edges, saved place label, park label, pin shadow
+      others: [
+        [150, 178, 146],
+        [74, 138, 59],
+        [60, 126, 64],
+        [62, 133, 98],
+        [128, 149, 134],
+      ],
+    },
+    'near-P3 monitor': {
+      trails: [
+        [34, 73, 12],
+        [138, 146, 136],
+        [133, 145, 132],
+      ],
+      lanes: [[66, 132, 30]],
+      others: [
+        [152, 177, 145],
+        [80, 137, 56],
+        [68, 125, 62],
+        [71, 132, 97],
+        [129, 149, 134],
+      ],
+    },
+  };
+  for (const [name, s] of Object.entries(screens)) {
+    it(name, () => {
+      for (const c of s.trails) expect(isTrail(p3ToSrgb(c)), c.join()).toBe(true);
+      for (const c of [...s.lanes, ...s.others]) expect(isTrail(p3ToSrgb(c)), c.join()).toBe(false);
+      for (const c of s.lanes) expect(isLane(p3ToSrgb(c)), c.join()).toBe(true);
+      for (const c of [...s.trails, ...s.others]) expect(isLane(p3ToSrgb(c)), c.join()).toBe(false);
+    });
+  }
+  it('misses lanes without the conversion, which is why it exists', () => {
+    expect(isLane([58, 133, 36])).toBe(false);
   });
 });

@@ -26,27 +26,61 @@ export interface Mask {
   c: number;
 }
 
+export type Rgb = readonly [number, number, number];
+
 const scale = (k: number, m: Mask): Mask => ({ r: k * m.r, g: k * m.g, b: k * m.b, c: k * m.c });
 
-/** Strong green with little blue: lanes and bike-friendly roads, not trails or park labels. */
-export const LANE_MASK: Mask = scale(40, { r: 0, g: 1, b: -0.58, c: -0.49 });
+/**
+ * Lanes and bike-friendly roads: strong green with little blue (not trails or park labels), and
+ * much greener than red (not the yellow star on a starred place).
+ */
+export const LANE_MASKS: readonly Mask[] = [
+  scale(40, { r: 0, g: 1, b: -0.58, c: -0.49 }),
+  scale(20, { r: -1, g: 1, b: 0, c: -0.2 }),
+];
 
 /**
  * Trails need all of these: greener than red, greener than blue, dark for how green they are
- * (the soft edge of a lane is paler), and red about equal to blue (pin shadows over parks aren't).
+ * (the soft edge of a lane is paler), and red close to blue: pin shadows over parks are bluer,
+ * and brown text is much redder. Trails lean up to 15 levels red on some wide-colour monitors.
  */
 export const TRAIL_MASKS: readonly Mask[] = [
   scale(80, { r: -1, g: 1, b: 0, c: -0.03 }),
   scale(80, { r: 0, g: 1, b: -1, c: -0.03 }),
   // g + 1.7 * (g - r) is at most 205 for trails and at least 239 for lanes and their edges.
   scale(20, { r: 1.7, g: -2.7, b: 0, c: 220 / 255 }),
-  scale(42, { r: 1, g: 0, b: -1, c: 12 / 255 }),
-  scale(42, { r: -1, g: 0, b: 1, c: 12 / 255 }),
+  scale(60, { r: 1, g: 0, b: -1, c: 8.5 / 255 }),
+  scale(42, { r: -1, g: 0, b: 1, c: 22 / 255 }),
 ];
 
 /** The mask's value for a 0..255 colour; mirrors what feColorMatrix does. */
-export function maskAlpha(m: Mask, [r, g, b]: readonly [number, number, number]): number {
+export function maskAlpha(m: Mask, [r, g, b]: Rgb): number {
   return Math.min(1, Math.max(0, (m.r * r + m.g * g + m.b * b) / 255 + m.c));
+}
+
+/**
+ * Chrome runs CSS filters in the monitor's colour space, not sRGB. On a wide-colour (P3) screen
+ * lane green arrives as 58,133,36 and the masks above miss it, so there we convert back to sRGB
+ * first. Rows of the linear-light Display P3 → sRGB matrix:
+ */
+export const P3_TO_SRGB = [
+  [1.2249, -0.2247, 0],
+  [-0.042, 1.0419, 0],
+  [-0.0197, -0.0786, 1.0979],
+] as const;
+
+/** What the filter's first step does to a 0..255 colour on a wide-colour screen. */
+export function p3ToSrgb(color: Rgb): Rgb {
+  const light = color.map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const [r, g, b] = P3_TO_SRGB.map((row) => {
+    const c = row.reduce<number>((sum, k, i) => sum + k * light[i]!, 0);
+    const v = c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
+    return 255 * Math.min(1, Math.max(0, v));
+  });
+  return [r!, g!, b!];
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -58,8 +92,26 @@ function svg(tag: string, attrs: Record<string, string>, ...children: Element[])
   return el;
 }
 
+/** The map's pixels with their colours in sRGB, whatever the screen. */
+const PIXELS = 'pixels';
+
+function toSrgb(wideColor: boolean): Element {
+  const identity = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  return svg('feColorMatrix', {
+    in: 'SourceGraphic',
+    type: 'matrix',
+    values: `${(wideColor ? P3_TO_SRGB : identity).map((row) => `${row.join(' ')} 0 0`).join(' ')} 0 0 0 1 0`,
+    'color-interpolation-filters': wideColor ? 'linearRGB' : 'sRGB',
+    result: PIXELS,
+  });
+}
+
 function matrix(values: string, result: string): Element {
-  return svg('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values, result });
+  return svg('feColorMatrix', { in: PIXELS, type: 'matrix', values, result });
 }
 
 function maskMatrix(m: Mask, result: string): Element {
@@ -81,12 +133,13 @@ function fadeRow(v: number): string {
   return `${rest} ${a} ${rest} 0 0`;
 }
 
-export function buildFilter(id: string, style: BikeStyle): Element {
-  const steps: Element[] = [];
+export function buildFilter(id: string, style: BikeStyle, wideColor: boolean): Element {
+  const steps: Element[] = [toSrgb(wideColor)];
   const layers = ['SourceGraphic'];
   if (style.fadeLanes) {
     steps.push(
-      maskMatrix(LANE_MASK, 'lane-core'),
+      ...LANE_MASKS.map((m, i) => maskMatrix(m, `lane-${i}`)),
+      inside('lane-0', 'lane-1', 'lane-core'),
       grow('lane-core', 0.5, 'lane-area'),
       matrix(`${FADED_LANE.map(fadeRow).join(' ')} 0 0 0 0 1`, 'lane-color'),
       inside('lane-color', 'lane-area', 'lanes'),
