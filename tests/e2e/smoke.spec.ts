@@ -171,7 +171,7 @@ test('control box: pegman-sized, above Google’s controls, opens and toggles fe
   await page.screenshot({ path: 'test-results/control-box-collapsed.png' });
 
   await openBox(page);
-  await expect(box(page).locator('.feat')).toHaveCount(4);
+  await expect(box(page).locator('.feat')).toHaveCount(5);
   await expect(box(page).locator('.title')).toHaveText('Maps Plus');
   await page.waitForTimeout(400); // let the open animation finish
   await page.screenshot({ path: 'test-results/control-box-open.png' });
@@ -192,6 +192,55 @@ test('control box: pegman-sized, above Google’s controls, opens and toggles fe
   await openBox(page);
   await page.reload();
   await expect(box(page).locator('.panel')).toBeVisible({ timeout: 30_000 });
+});
+
+test('bike paths: bold trails and faded lanes on the bicycling layer only', async () => {
+  const page = await open('https://www.google.com/maps/@45.4651,-122.6512,15z/data=!5m1!1e3?hl=en');
+  await openBox(page);
+  const filtered = () =>
+    page.evaluate(
+      () =>
+        [...document.querySelectorAll('canvas')].filter((c) => c.style.filter.includes('bike'))
+          .length,
+    );
+  const sw = box(page).getByRole('switch', { name: /Bike Paths/ });
+  await expect(sw).toHaveAttribute('aria-checked', 'false'); // off by default
+  expect(await filtered()).toBe(0);
+  await page.waitForTimeout(4000); // let the map finish drawing
+  await page.screenshot({ path: 'test-results/bike-off.png' });
+  await sw.click();
+  await expect.poll(filtered).toBeGreaterThan(0);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: 'test-results/bike-on.png' });
+
+  // Each half switches on its own; with both off the map is untouched.
+  await box(page).getByRole('button', { name: 'Minimize sharrows' }).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/bike-trails-only.png' });
+  await box(page).getByRole('button', { name: 'Bold trails' }).click();
+  await expect.poll(filtered).toBe(0);
+  await box(page).getByRole('button', { name: 'Bold trails' }).click();
+  await box(page).getByRole('button', { name: 'Minimize sharrows' }).click();
+  await expect.poll(filtered).toBeGreaterThan(0);
+
+  // Survives a reload, then goes away with the switch.
+  await page.reload();
+  await expect(box(page).locator('.panel')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(filtered, { timeout: 15_000 }).toBeGreaterThan(0);
+  await sw.click();
+  await expect.poll(filtered).toBe(0);
+  await expect(page.locator('#maps-plus-bike-paths')).toHaveCount(0);
+  await sw.click();
+
+  // Left alone on satellite and without the layer.
+  await page.goto(
+    'https://www.google.com/maps/@45.4651,-122.6512,3000m/data=!3m1!1e3!5m1!1e3?hl=en',
+  );
+  await expect(box(page).locator('[data-feature="bike-paths"] .status')).toContainText(
+    'satellite',
+    { timeout: 30_000 },
+  );
+  expect(await filtered()).toBe(0);
 });
 
 test('neighborhood scorecard: layers over Sellwood, then a scorecard for an address', async () => {

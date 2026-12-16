@@ -7,6 +7,8 @@ Current features:
 1. **Pano Date Resolver**: adds a "Resolve date" button next to the Street View "Image capture: <Month Year>" label. It finds the capture time to within about 2 seconds.
 2. **Saved Places Lasso**: adds a map control. The user drags a circle (or draws a freehand lasso) over the map to select their saved places (Starred, Want to go, Favourites, custom lists). This opens a panel listing every selected place with a photo, name, category, and address. The list can be exported.
 3. **Closed Places Finder**: adds a "Find closed places" pill next to any open saved list (Starred included). It scrolls Google's own list, collects every row marked "Permanently closed" or "Temporarily closed", and shows them in a panel with a Show button per place. Removing a place is always the user's own click on Google's Delete; Maps Plus never deletes anything.
+4. **Neighborhood Scorecard** (opt-in): walkability, nearby places, busy roads and assigned schools.
+5. **Bike Paths** (off by default): recolors Google's Bicycling layer so off-street trails stand out from on-road lanes and sharrows.
 
 ## Non-negotiable principles
 
@@ -85,6 +87,9 @@ src/
       scan.ts                  # scroll-and-read loop (DOM injected, unit-tested)
       ui.ts                    # pill, results panel, Show + highlight, CSV export
       index.ts                 # Feature wiring
+    bike-paths/
+      filter.ts                # SVG filter + the color masks (unit-tested)
+      index.ts                 # Feature wiring
   background/
     neighborhood.ts            # background-only fetching for the scorecard (Overpass failover, county GIS)
   shared/
@@ -123,7 +128,7 @@ tests/
     name: string;
     description: string;
     defaultEnabled: boolean;
-    actions?: FeatureAction[]; // { id, label(), unavailable(): string | null, run() }
+    actions?: FeatureAction[]; // { id, label(), unavailable(): string | null, run(), keepsOpen? }
     status?(): string | null; // one line for the control box
     mount(ctx: FeatureContext): void | Promise<void>;
     unmount(): void;
@@ -266,6 +271,16 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - **Not ported from PNW Scout (yet):** "hide this spot", "show faded", the alignment nudger, the off-screen Trader Joe's arrow, and satellite-view support.
 - **Status (2026-12-13): the map layers and OSM parts of the card have never run against live data**; the Overpass servers were still down. The e2e test skips itself when the box says they're overloaded, so check that it passed rather than skipped. **2026-12-09:** unit tests pass on real county responses. The live e2e (`neighborhood scorecard…`) couldn't complete because all three Overpass servers were failing at the time (overpass-api.de "at capacity", both mirrors returning `runtime error: open64 … osm3s_osm_base`).
 
+## Feature 5 — Bike Paths (off by default)
+
+**Goal:** on Google's Bicycling layer, make off-street trails stand out and push on-road lanes and sharrows back.
+
+- **How:** the map is one painted canvas, so there are no line elements to style. `bike-paths/filter.ts` builds an SVG filter that picks lines out by color, and `index.ts` sets it as the CSS `filter` on the map canvases (`mapCanvases()`). No requests, no page-script hooks, no pixel reads. The filter's SVG lives in the page, not a shadow root, because the canvases have to reference it.
+- **Colors (measured 2026-12-16, road map):** trails `0,75,0` (`0,76,0` in software rendering), and a grey-green hairline around `135,147,135` zoomed out; lanes and bicycle-friendly roads `0,135,0`; park labels `18,135,95`, which must not match. The masks are unit-tested against these, so if Google changes its palette, re-measure and update `tests/bike-paths.test.ts` first.
+- **Not on satellite:** trails and bicycle-friendly roads are both `0,238,0` there, so color can't separate them. The status line says so.
+- **When:** only while the URL has the bicycling layer (`!5m…!1e3`, `isBikeLayerOn`) and a `z` zoom, and not in Street View. The two on/off chips are in `UiState.bikeStyle`.
+- **Cost:** panning stayed at 60 fps at 3840×2160 on an M5 Max; not measured on slower machines.
+
 ## Testing checklist (manual, before each release)
 
 - [ ] Street View via search, via pegman drag, via shared link. The button appears once, inline next to "Image capture" in real Chrome, resolves, and resets when moving to a new pano.
@@ -279,6 +294,7 @@ Checked 2026-11-13, en-US, 1400×900, with Playwright plus software WebGL:
 - [ ] Turning each feature off in the options page **or the control box** fully removes its UI without a reload.
 - [ ] Control box: pegman-sized and aligned above the zoom column (e2e checks 1920×1080), in Street View (above the compass; e2e checks it when Google serves imagery to the headless browser), with the side panel open, in dark mode, and after a window resize.
 - [ ] Day plan: set/move/clear home (pin and map centre); "from home" distances and sort; scan a list with Find closed places, then lasso the same area and check badges and Hide closed; build a 12+ stop route and confirm both parts open in Google Maps with the stops in order; start/end at home; HTML checklist prints cleanly.
+- [ ] Bike Paths: z12, 15 and 17 over Portland, alone and with bike directions; each chip alone; satellite and Street View stay untouched; no stray color on pins or labels.
 - [ ] Neighborhood Scorecard: the allow flow from a fresh install (box → Allow map data… → options → Chrome prompt → back to Maps). Layers at z13–17 in Sellwood, with the side panel open and closed. Score a pinned address in Portland, Vancouver WA and Beaverton (shows "no attendance-area data"). Overpass down shows the overloaded message. Removing access from options hides the layers.
 - [ ] Dark mode and non-English Maps UI don't break anything (fallbacks are shown).
 

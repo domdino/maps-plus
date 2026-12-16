@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cidFromFeatureId,
+  isBikeLayerOn,
   isOfficialPanoId,
   latLngFromPlaceUrl,
   panoIdFromData,
@@ -11,6 +12,20 @@ import {
 
 const SV =
   'https://www.google.com/maps/@40.7580033,-73.9855681,3a,75y,210.41h,90.32t/data=!3m7!1e1!3m5!1sywskIOsAFskiKHt5fwIUWA!2e0!6shttps:%2F%2Fstreetviewpixels-pa.googleapis.com!7i16384!8i8192';
+
+describe('isBikeLayerOn', () => {
+  const at = 'https://www.google.com/maps/@45.4651,-122.6512,';
+  it('finds the layer alone, with others, and with directions', () => {
+    expect(isBikeLayerOn(`${at}15z/data=!5m1!1e3?hl=en`)).toBe(true);
+    expect(isBikeLayerOn(`${at}15z/data=!5m2!1e4!1e3`)).toBe(true);
+    expect(isBikeLayerOn(`${at}13z/data=!3m1!4b1!4m2!4m1!3e1!5m1!1e3`)).toBe(true);
+  });
+  it('is not fooled by satellite or other layers', () => {
+    expect(isBikeLayerOn(`${at}15z`)).toBe(false);
+    expect(isBikeLayerOn(`${at}3000m/data=!3m1!1e3`)).toBe(false);
+    expect(isBikeLayerOn(`${at}3000m/data=!3m1!1e3!5m1!1e1`)).toBe(false);
+  });
+});
 
 describe('parseMapView', () => {
   it('reads lat, lng and fractional zoom', () => {

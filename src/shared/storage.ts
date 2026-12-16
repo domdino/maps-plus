@@ -55,7 +55,11 @@ export interface UiState {
   controlBoxOpen: boolean;
   /** Neighborhood Scorecard map layers. Kept here, not in Settings, so toggling one doesn't remount every feature. */
   nbhdLayers: Record<NbhdLayer, boolean>;
+  /** Bike Paths: which half of the restyling is on. */
+  bikeStyle: { boldTrails: boolean; fadeLanes: boolean };
 }
+
+export const DEFAULT_BIKE_STYLE: UiState['bikeStyle'] = { boldTrails: true, fadeLanes: true };
 
 export const DEFAULT_NBHD_LAYERS: Record<NbhdLayer, boolean> = {
   walk: true,
@@ -73,6 +77,7 @@ export async function getUiState(): Promise<UiState> {
   return {
     controlBoxOpen: s.controlBoxOpen ?? false,
     nbhdLayers: { ...DEFAULT_NBHD_LAYERS, ...(s.nbhdLayers ?? {}) },
+    bikeStyle: { ...DEFAULT_BIKE_STYLE, ...(s.bikeStyle ?? {}) },
   };
 }
 

@@ -48,6 +48,18 @@ export function findMapCanvas(): Element | null {
   return null;
 }
 
+/**
+ * The canvases Google paints the map into. Last checked: 2026-12-16 — with a GPU there are two
+ * stacked full-window canvases; with software rendering, one oversized pan buffer.
+ */
+export function mapCanvases(): HTMLCanvasElement[] {
+  return [...document.querySelectorAll('canvas')].filter((c) => {
+    if (c.closest('[data-maps-plus]')) return false;
+    const r = c.getBoundingClientRect();
+    return r.width >= 300 && r.height >= 200;
+  });
+}
+
 export function mapCanvasRect(): Rect {
   const el = findMapCanvas();
   if (el) {

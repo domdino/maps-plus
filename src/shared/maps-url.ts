@@ -144,6 +144,12 @@ function numOrUndef(v: string | null): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Is Google's Bicycling layer on? Layers are `!5m<count>` followed by `!1e<id>` items; 3 is bikes. */
+export function isBikeLayerOn(input: string): boolean {
+  const layers = /!5m\d+((?:!1e\d+)+)/.exec(input)?.[1];
+  return !!layers && /!1e3(?!\d)/.test(layers);
+}
+
 /** Official Google Street View panoramas have 22-character IDs. */
 export function isOfficialPanoId(id: string | undefined): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{22}$/.test(id);

@@ -240,6 +240,7 @@ export const neighborhoodFeature: Feature = {
     },
     ...LAYER_ORDER.map((id) => ({
       id: `layer-${id}`,
+      keepsOpen: true,
       label: () => `${layersOn[id] ? '✓ ' : ''}${layerLabel(id)}`,
       unavailable: () => null,
       hidden: () => !access,

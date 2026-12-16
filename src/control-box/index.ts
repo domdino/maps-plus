@@ -144,7 +144,7 @@ function build(root: ShadowRoot): void {
         type: 'button',
         onclick: () => {
           if (a.unavailable()) return;
-          setOpen(false); // get out of the way of whatever the action opens
+          if (!a.keepsOpen) setOpen(false); // get out of the way of whatever the action opens
           try {
             a.run();
           } catch (e) {

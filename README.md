@@ -7,6 +7,7 @@ An open-source Chrome extension that adds the things Google Maps is missing on t
 - **[Saved Places Lasso](#saved-places-lasso):** circle an area and list every place you've saved there, with distances from home. Turn the list into a **day route**, or export it.
 - **[Closed Places Finder](#closed-places-finder):** find the saved places that have closed, so you can clear them out.
 - **[Pano Date Resolver](#pano-date-resolver):** find when a Street View image was taken, to within about 2 seconds.
+- **[Bike Paths](#bike-paths-off-by-default)** (optional): make real off-street paths stand out from bike lanes and sharrows.
 - **[Neighborhood Scorecard](#neighborhood-scorecard-optional-off-by-default)** (optional): walkability, busy roads, schools and what's nearby for any address.
 
 Everything lives in one **Maps Plus** button next to Google's zoom controls, where each feature can be switched on or off.
@@ -19,7 +20,7 @@ Everything lives in one **Maps Plus** button next to Google's zoom controls, whe
 
 ### The Maps Plus box
 
-<p align="center"><img src="docs/screenshots/control-box.png" width="340" alt="The Maps Plus box open above Google's zoom buttons, listing Saved Places Lasso, Closed Places Finder, Neighborhood Scorecard and Pano Date Resolver with on/off switches"></p>
+<p align="center"><img src="docs/screenshots/control-box.png" width="340" alt="The Maps Plus box open above Google's zoom buttons, listing Saved Places Lasso, Closed Places Finder, Bike Paths, Neighborhood Scorecard and Pano Date Resolver with on/off switches"></p>
 
 A single Maps Plus button sits just above Google's location and zoom buttons, the same size as the Street View pegman (in Street View it sits above the compass). Click it to open the box:
 
@@ -54,6 +55,18 @@ Click **Select an area** in the Maps Plus box, then **drag a circle**, or hold *
 **Where the saved places come from:** Maps Plus reads the lists Google Maps has already loaded in your tab. Open **Saved** in the Maps sidebar and click into each list you want to use. Maps Plus picks those places up and remembers them locally. You can also import **Google Takeout** files (`Saved Places.json` and the per-list CSVs). Maps Plus never asks for your password and never makes signed-in requests.
 
 **Photos and categories:** without any setup you get what Maps already loaded. For official photos, categories, and addresses, paste your own [Google Places API (New)](https://developers.google.com/maps/documentation/places/web-service/overview) key in the options page. That's the officially supported, ToS-friendly route. The key stays in your browser.
+
+### Bike Paths (off by default)
+
+<p align="center"><img src="docs/screenshots/bike-paths.png" width="720" alt="Google's bicycling layer over Portland with off-street trails in thick bright green and on-road lanes in faded orange"></p>
+
+Google's Bicycling layer draws a quiet riverside path and a painted lane on a busy road in nearly the same green, and zoomed out the path is a faint hairline. Turn this on, then pick **Bicycling** in Google's Layers menu:
+
+- **Bold trails:** off-street paths turn thick and bright green.
+- **Minimize sharrows:** dedicated lanes and "bicycle friendly" roads turn a faded orange. Each half has its own button.
+- It follows Google's own categories, so a path beside a road that Google calls a trail shows as a trail.
+- Map and terrain views only. On satellite, Google draws trails and sharrows in the same color, so Maps Plus leaves it alone.
+- Nothing is downloaded or sent: it only recolors what's already on your screen.
 
 ### Neighborhood Scorecard (optional, off by default)
 
@@ -114,6 +127,7 @@ No `tabs`, `cookies`, `webRequest`, `scripting`, `downloads`, or `<all_urls>`. E
 ## Status and known limits
 
 - ⚠️ **Neighborhood Scorecard: not yet proven on live map data.** All three free OpenStreetMap servers it uses were down both times it was tested (2026-12-09 and 2026-12-13), so the heatmap, markers, busy roads and nearby places have only been checked with unit tests. Assigned schools come from the counties and do work live. While the servers are down, the box and the card say so after about 30–45 seconds.
+- **Verified on live Maps (2026-12-16):** Bike Paths around Portland at zoom 12–17. It finds lines by their color, so a change to Google's map colors would break it, and a label or pin may pick up a stray colored pixel.
 - **Verified on live Maps (2026-12-13):** home base, closed badges, the day-route link and checklist in the results panel, using sample places.
 - **Verified on live Maps (2026-11-13, en-US; date resolver re-verified 2026-12-13):** the date resolver end to end (the newest Times Square pano resolved to 2026-04-06 18:47:38 UTC in 23 requests; older imagery at a spot now gets a clear "older imagery" error instead of a wrong time); the lasso projection at zoom 16 (selection rings land on the right landmarks); control placement; exports.
 - **Verified (2026-12-09, signed-in session):** the saved-list response layout (`/maps/preview/entitylist/getlist`) for Favorites, Want to go and custom lists. Large lists arrive in one response.

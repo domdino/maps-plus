@@ -3,6 +3,7 @@ import { panoDateFeature } from './pano-date';
 import { savedLassoFeature } from './saved-lasso';
 import { closedScanFeature } from './closed-scan';
 import { neighborhoodFeature } from './neighborhood';
+import { bikePathsFeature } from './bike-paths';
 
 export interface FeatureContext {
   settings: Settings;
@@ -15,6 +16,8 @@ export interface FeatureAction {
   /** null when the action can run right now; otherwise a short reason shown instead. */
   unavailable(): string | null;
   run(): void;
+  /** For on/off chips: leave the box open after a click (other actions fold it away first). */
+  keepsOpen?: boolean;
   /** Hide the button entirely (e.g. "Allow map data" once it's allowed). */
   hidden?(): boolean;
 }
@@ -36,6 +39,7 @@ export interface Feature {
 export const FEATURES: Feature[] = [
   savedLassoFeature,
   closedScanFeature,
+  bikePathsFeature,
   neighborhoodFeature,
   panoDateFeature,
 ];
