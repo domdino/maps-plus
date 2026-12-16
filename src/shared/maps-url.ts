@@ -23,8 +23,10 @@ export interface MapView {
 export interface StreetViewLocation {
   lat: number;
   lng: number;
-  /** Official Street View pano IDs are 22 characters. Others are user photospheres. */
+  /** Official Street View pano IDs are 22 characters, but some user photospheres' are too. */
   panoId?: string;
+  /** True when the URL marks this as a photo uploaded by a visitor, not Google's own imagery. */
+  userPhoto?: boolean;
   heading?: number;
   pitch?: number;
   fov?: number;
@@ -83,6 +85,11 @@ export function panoIdFromData(path: string): string | undefined {
   return m?.[1] ? decodeURIComponent(m[1]) : undefined;
 }
 
+/** Does a `data=` blob mark its pano as user-uploaded (`!2e10`)? Google's own are `!2e0`. */
+export function isUserPhotoData(path: string): boolean {
+  return /!1s[^!]+!2e10(?!\d)/.test(path);
+}
+
 /** Parse any supported Street View URL. Returns null when the URL isn't Street View. */
 export function parseStreetView(input: string | URL): StreetViewLocation | null {
   const url = toUrl(input);
@@ -101,6 +108,7 @@ export function parseStreetView(input: string | URL): StreetViewLocation | null 
         lat,
         lng,
         panoId: panoIdFromData(path),
+        userPhoto: isUserPhotoData(path) || undefined,
         fov: tail.get('y'),
         heading: tail.get('h'),
         // In Street View URLs `t` is pitch where 90 = horizon.
@@ -150,7 +158,10 @@ export function isBikeLayerOn(input: string): boolean {
   return !!layers && /!1e3(?!\d)/.test(layers);
 }
 
-/** Official Google Street View panoramas have 22-character IDs. */
+/**
+ * Official Google Street View panoramas have 22-character IDs. Some user photospheres do too
+ * (`CIHM0og…`, seen 2026-12-16), so check `StreetViewLocation.userPhoto` as well.
+ */
 export function isOfficialPanoId(id: string | undefined): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{22}$/.test(id);
 }

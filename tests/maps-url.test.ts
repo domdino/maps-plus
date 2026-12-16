@@ -86,6 +86,14 @@ describe('parseStreetView', () => {
       panoId: undefined,
     });
   });
+  it('spots visitor photos, even when their id is as long as an official one', () => {
+    const photo = SV.replace('ywskIOsAFskiKHt5fwIUWA!2e0', 'CIHM0ogKEICAgIDc88b5Qw!2e10');
+    const loc = parseStreetView(photo);
+    expect(loc?.panoId).toBe('CIHM0ogKEICAgIDc88b5Qw');
+    expect(isOfficialPanoId(loc?.panoId)).toBe(true); // the length alone can't tell
+    expect(loc?.userPhoto).toBe(true);
+    expect(parseStreetView(SV)?.userPhoto).toBeUndefined();
+  });
   it('returns null for a normal map', () => {
     expect(parseStreetView('https://www.google.com/maps/@1,2,3z')).toBeNull();
   });

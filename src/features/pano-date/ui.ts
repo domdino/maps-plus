@@ -117,7 +117,7 @@ async function onClick(): Promise<void> {
   }
   const loc = current;
   if (!loc) return;
-  if (loc.panoId && !isOfficialPanoId(loc.panoId)) {
+  if (loc.userPhoto || (loc.panoId && !isOfficialPanoId(loc.panoId))) {
     state = { kind: 'error', message: 'Photospheres aren’t supported' };
     render();
     return;
